@@ -4,10 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Qué es esto
 
-Dos scripts bash para macOS (sin dependencias externas, no hay build, lint ni suite de tests):
-
-- `respaldo-mac.sh`: respaldo de carpetas y configuración personal a `~/Downloads/DiaMesAño/` (ej. `03DIC2026`). Internamente y en `--help` se llama `respaldo.sh`; es el mismo archivo.
-- `restaurar-brave.sh`: restaura el perfil de Brave desde un respaldo hecho con `respaldo-mac.sh --solo brave` (o `--full`). Nunca borra: mueve el perfil actual a `Brave-Browser.antes-FECHA-HORA`.
+Un solo script bash para macOS (sin dependencias externas, no hay build ni linter): `respaldo-mac.sh` respalda carpetas y configuración personal a `~/Downloads/DiaMesAño/` (ej. `03DIC2026`) y también las restaura. Sin argumentos abre un menú interactivo (si hay TTY; si no, muestra la ayuda). `probar-ida-y-vuelta.sh` es la prueba de aceptación. `restaurar-brave.sh` se retiró: su lógica vive en `cmd_restaurar`.
 
 El usuario escribe y espera todo en español (mensajes, ayuda, comentarios). Mantenerlo así.
 
@@ -15,22 +12,28 @@ El usuario escribe y espera todo en español (mensajes, ayuda, comentarios). Man
 
 ```bash
 bash -n respaldo-mac.sh                      # chequeo de sintaxis (no hay linter)
-./respaldo-mac.sh --help | --lista           # ayuda / secciones y si cada ruta existe
-./respaldo-mac.sh [--full] [--solo a,b]      # por defecto: un .tar.gz por sección
-./restaurar-brave.sh <Brave-FECHA.tar.gz|carpeta> [--si] [--dry-run]
+./probar-ida-y-vuelta.sh                     # respaldo + restauración con HOME falso y comparación (seguro)
+./respaldo-mac.sh                            # menú interactivo
+./respaldo-mac.sh respaldar [--full] [--solo a,b]
+./respaldo-mac.sh restaurar <carpeta|.tar.gz> [--solo a,b] [--mezclar] [--destino /ruta] [--dry-run] [--si] [--con-brew]
+./respaldo-mac.sh lista | ayuda
 ```
 
-El primer script lee datos reales (`~/Pictures`, `~/.ssh`, etc.) y escribe hasta decenas de GB en `~/Downloads`. **No lo corras con el `HOME` real para probar.** Prueba siempre con un `HOME` falso:
+Las banderas sueltas `--full`/`--solo` sin subcomando equivalen a `respaldar`.
+
+`respaldar` lee datos reales (`~/Pictures`, `~/.ssh`, etc.) y escribe hasta decenas de GB en `~/Downloads`. **No lo corras con el `HOME` real para probar.** Prueba siempre con un `HOME` falso (o usa `probar-ida-y-vuelta.sh`):
 
 ```bash
-HOME=/ruta/fh PATH=/ruta/bin:/usr/bin:/bin ./respaldo-mac.sh --solo sites
+HOME=/ruta/fh PATH=/ruta/bin:/usr/bin:/bin ./respaldo-mac.sh respaldar --solo sites
 ```
 
-con el árbol `fh/` armado a mano (incluye `Downloads/`) y, si hace falta, un `pgrep` falso en `bin/` para simular Brave abierto/cerrado (`pgrep -x "Brave Browser"`). Usa el directorio scratchpad de la sesión, no `/tmp`.
+con el árbol `fh/` armado a mano (incluye `Downloads/`) y, si hace falta, un `pgrep` falso en `bin/` para simular Brave/Claude abiertos o cerrados. Restaura de prueba siempre con `--destino`. Usa el directorio scratchpad de la sesión, no `/tmp`.
 
-Para ver la barra de progreso hay que correr el script en un pseudo-terminal; `script -q /dev/null` falla a veces en este entorno, así que usa `pty.fork()` de `python3 -I` y quita escapes con `sed` antes de leer la salida. Sin TTY los colores se apagan solos (`[ -t 1 ]`).
+Para ver barra de progreso o menú con flechas hay que correr el script en un pseudo-terminal; `script -q /dev/null` falla a veces, así que usa `pty.fork()` de `python3 -I` (envía `\x1b[B` para ↓) y quita escapes con `sed` antes de leer la salida. Sin TTY los colores se apagan solos y el menú cae a modo numerado.
 
 ## Arquitectura de `respaldo-mac.sh`
+
+Orden del archivo: re-exec → datos de secciones → pantalla/progreso → motor tar + `iniciar_sesion` → ayuda → `cmd_respaldar` → `cmd_restaurar` → menú → `main` (despachador). Cada subcomando llama a `iniciar_sesion` (temporales, log de errores, traps); el menú los invoca en subshell `( cmd_… )` para volver al menú aunque hagan `exit`. Con `set -e`, las funciones cuyo último comando es un `[ … ] && …` deben terminar en `return 0`.
 
 Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego uno de dos modos.
 
@@ -48,10 +51,17 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 - El avance de `tar` sale de `-vv`: `lanzar_tar` manda stderr a un FIFO que lee un `awk` que suma el campo de tamaño (`$6`) de las líneas `a perms ...` y escribe el acumulado en `$PROG`. Asume que el grupo del archivo no tiene espacios. tar lista un archivo al empezarlo, por eso se reporta lo ya terminado y la barra se queda quieta con archivos enormes. `terminar_tar` recoge códigos de salida.
 - Tamaños con `du -sAk` (tamaño aparente, comparable con lo que reporta `tar`); `tam_sin_excl` resta las carpetas excluidas con `find -prune`.
 
+### Restaurar
+
+- Detecta tres formatos: carpeta seccionada (`<Nombre>-FECHA.tar.gz` por sección, que adentro traen `<Nombre>-FECHA/<dest>`), `FECHA.tar.gz` de `--full` (se extrae entero a un temporal; `claude` va bajo `Claudio/`) o la carpeta `--full` ya descomprimida.
+- Orden fijo `ORDEN_REST`: home, ssh, gpg, desktop, pictures, documents, music, sites, brave, claude (siempre al final). Brave y Claude/Claude Code abiertos bloquean (salvo `--destino`).
+- Reemplazar (default) mueve lo existente a `<ruta>.antes-FECHA-HORA[-n]` y copia con `ditto`; mezclar usa `rsync -a --update` / `cp` si es más nuevo. Nunca borra. Tras ssh/gpg ajusta permisos (700 carpetas, 600 llaves, 644 `.pub`). El Brewfile va a `~/Brewfile` y al final se imprime `brew bundle install --file="$HOME/Brewfile"` (o se corre con `--con-brew`).
+- `respaldar` copia el propio script dentro de cada carpeta de respaldo (`copiar_herramienta`) para restaurar en otro Mac.
+
 ## Restricciones del entorno
 
 - Debe correr con `/bin/bash` 3.2 de macOS: sin arrays asociativos, `mapfile`, `${var,,}`; con `set -u` los arrays vacíos exigen la forma `${arr[@]+"${arr[@]}"}`. Evitar `< <(...)`: usar `<<< "$(...)"`.
-- Ambos scripts se relanzan en bash si los llaman con `sh script` (modo POSIX, donde la sintaxis de arriba falla). Mantener ese bloque inicial.
+- El script se relanza en bash si los llaman con `sh script` (modo POSIX, donde la sintaxis de arriba falla). Mantener ese bloque inicial.
 - Herramientas BSD de macOS: `stat -f %z`, `sed -i ''`, `xargs` que no corre con entrada vacía.
 - Carpetas protegidas por macOS (Pictures, Music, Documents, `Library/...`): la Terminal necesita "Acceso total al disco". El script detecta lectura denegada con `ls` y avisa en vez de dejar un respaldo vacío.
 
