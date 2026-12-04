@@ -329,12 +329,14 @@ ${NEG}respaldo-mac.sh${NC} — respaldo con fecha en ~/Downloads
 
 ${NEG}Uso:${NC}
   ./respaldo-mac.sh respaldar [opciones]
+  ./respaldo-mac.sh restaurar <respaldo> [opciones]
   ./respaldo-mac.sh lista
   ./respaldo-mac.sh ayuda
 
 ${NEG}Subcomandos:${NC}
   respaldar         Crea el respaldo (opciones abajo). Las banderas sueltas (--full, --solo)
                     sin subcomando también funcionan, como antes.
+  restaurar         Restaura un respaldo (carpeta DiaMesAño o .tar.gz). Opciones abajo.
   lista, --lista    Muestra las secciones disponibles y qué incluye cada una
   ayuda, -h, --help Muestra esta ayuda
 
@@ -344,6 +346,18 @@ ${NEG}Opciones de respaldar:${NC}
   --full            Un solo ~/Downloads/${FECHA}.tar.gz: copia todo a una carpeta y la comprime
                     (la carpeta sin comprimir se conserva)
   --solo a,b        Respalda solo esas secciones (separadas por coma, sin espacios)
+
+${NEG}Opciones de restaurar:${NC}
+  --solo a,b        Restaura solo esas secciones
+  --reemplazar      (por defecto) lo existente se MUEVE a <ruta>.antes-FECHA-HORA, nunca se borra
+  --mezclar         Solo agrega lo que falta o es más viejo; no pisa lo más nuevo
+  --destino /ruta   Restaura en esa carpeta en vez de tu HOME (para probar)
+  --dry-run, -n     Muestra qué haría sin tocar nada
+  --si              No pide confirmación
+  --con-brew        Tras restaurar el Brewfile, corre brew bundle install
+  Orden: home, ssh, gpg, desktop, pictures, documents, music, sites, brave, claude (siempre al final).
+  Brave y Claude deben estar cerrados; restaura claude desde una Terminal normal.
+  Tras ssh/gpg se ajustan permisos (carpetas 700, llaves 600).
 
 ${NEG}Secciones:${NC}
   claude, ssh, gpg, desktop, brave, pictures, documents, music, sites, home
@@ -740,6 +754,318 @@ cmd_respaldar() {
 }
 
 # ============================================================================================
+# Subcomando: restaurar
+# ============================================================================================
+# Orden de restauración: lo ligero primero, Brave y Claude al final (Claude siempre último).
+ORDEN_REST=(home ssh gpg desktop pictures documents music sites brave claude)
+
+idx_sec() { # idx_sec <clave> -> índice en SEC_KEYS
+  local i
+  for ((i = 0; i < ${#SEC_KEYS[@]}; i++)); do
+    if [ "${SEC_KEYS[$i]}" = "$1" ]; then echo "$i"; return 0; fi
+  done
+  return 1
+}
+
+nombre_antes() { # nombre_antes <ruta> -> ruta.antes-FECHA-HORA sin colisión
+  local base="$1.antes-$SELLO" n=1 r
+  r=$base
+  while [ -e "$r" ]; do r="$base-$n"; n=$((n + 1)); done
+  echo "$r"
+}
+
+con_giro() { # con_giro <pid> <texto>: spinner mientras corre el proceso
+  local pid=$1 txt=$2 g=0 ini G='|/-\'
+  ini=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    g=$(((g + 1) % 4))
+    printf '\r\033[K  %s%s%s %s %s%ds%s' "$CIAN" "${G:$g:1}" "$NC" "$txt" "$GRIS" $(($(date +%s) - ini)) "$NC"
+    sleep 0.3
+  done
+  printf '\r\033[K'
+}
+
+arreglar_permisos() { # arreglar_permisos <dir>: 700 carpetas, 600 llaves, 644 .pub; cuenta cambios
+  local d=$1 f m want
+  PERM_CAMBIOS=0
+  [ -d "$d" ] || return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    m=$(stat -f %Lp "$f" 2>/dev/null || echo 0)
+    if [ -d "$f" ]; then want=700; else
+      case "$f" in *.pub) want=644 ;; *) want=600 ;; esac
+    fi
+    if [ "$m" != "$want" ]; then chmod "$want" "$f" 2>/dev/null && PERM_CAMBIOS=$((PERM_CAMBIOS + 1)); fi
+  done <<< "$(find "$d")"
+}
+
+cmd_restaurar() {
+  local ORIGEN="" SOLO_DADO=0 SOLO="" MEZCLAR=0 DEST_REST="" DRY=0 SI=0 CONBREW=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --solo) shift; if [ $# -eq 0 ]; then error "--solo necesita una lista"; exit 2; fi; SOLO_DADO=1; SOLO=$1 ;;
+      --solo=*) SOLO_DADO=1; SOLO=${1#--solo=} ;;
+      --mezclar) MEZCLAR=1 ;;
+      --reemplazar) MEZCLAR=0 ;;
+      --destino) shift; if [ $# -eq 0 ]; then error "--destino necesita una ruta"; exit 2; fi; DEST_REST=$1 ;;
+      --destino=*) DEST_REST=${1#--destino=} ;;
+      --dry-run | -n) DRY=1 ;;
+      --si) SI=1 ;;
+      --con-brew) CONBREW=1 ;;
+      -h | -help | --help | help) mostrar_ayuda; exit 0 ;;
+      -*) error "Opción desconocida: $1"; echo "Usa --help para ver las opciones." >&2; exit 2 ;;
+      *) if [ -n "$ORIGEN" ]; then error "Solo se acepta un respaldo a la vez."; exit 2; fi; ORIGEN=$1 ;;
+    esac
+    shift
+  done
+  if [ -z "$ORIGEN" ]; then error "Falta el respaldo a restaurar (carpeta DiaMesAño o archivo .tar.gz)."; exit 2; fi
+  if [ ! -e "$ORIGEN" ]; then error "No existe: $ORIGEN"; exit 1; fi
+  ORIGEN=$(cd "$(dirname "$ORIGEN")" && pwd)/$(basename "$ORIGEN")
+
+  local DEST_HOME=$HOME REAL=1 i k s p
+  if [ -n "$DEST_REST" ]; then
+    mkdir -p "$DEST_REST"
+    DEST_HOME=$(cd "$DEST_REST" && pwd)
+    REAL=0
+  fi
+
+  iniciar_sesion
+  SELLO=$(date +%Y%m%d-%H%M%S)
+
+  # --- Detectar el formato del respaldo ---
+  fase "[1/4] 🔍 Leyendo el respaldo"
+  SRC_ARCH=(); SRC_LST=()
+  for ((i = 0; i < ${#SEC_KEYS[@]}; i++)); do SRC_ARCH[$i]=""; done
+  FULL_ARCH=""; FULL_DIR=""
+  local f nom top a
+  if [ -d "$ORIGEN" ]; then
+    for f in "$ORIGEN"/*.tar.gz; do
+      [ -f "$f" ] || continue
+      nom=$(basename "$f")
+      for ((i = 0; i < ${#SEC_NOMS[@]}; i++)); do
+        case "$nom" in "${SEC_NOMS[$i]}-"*) SRC_ARCH[$i]=$f ;; esac
+      done
+    done
+    local hay=0
+    for ((i = 0; i < ${#SEC_KEYS[@]}; i++)); do if [ -n "${SRC_ARCH[$i]}" ]; then hay=1; fi; done
+    if [ "$hay" -eq 0 ]; then
+      if [ -d "$ORIGEN/Claudio" ] || [ -d "$ORIGEN/Sites" ] || [ -e "$ORIGEN/.zshrc" ] || [ -d "$ORIGEN/.ssh" ]; then
+        FULL_DIR=$ORIGEN
+      else
+        error "No reconozco ese respaldo: no hay archivos <Sección>-FECHA.tar.gz ni carpetas de un respaldo --full."
+        exit 1
+      fi
+    fi
+  else
+    if ! tar -tzf "$ORIGEN" >/dev/null 2>&1; then error "No puedo leer $ORIGEN como .tar.gz."; exit 1; fi
+    top=$(tar -tzf "$ORIGEN" 2>/dev/null | head -1 || true)
+    top=${top#./}; top=${top%%/*}
+    local casado=0
+    for ((i = 0; i < ${#SEC_NOMS[@]}; i++)); do
+      case "$top" in "${SEC_NOMS[$i]}-"*) SRC_ARCH[$i]=$ORIGEN; casado=1 ;; esac
+    done
+    if [ "$casado" -eq 0 ]; then FULL_ARCH=$ORIGEN; fi
+  fi
+
+  # --- Secciones pedidas ---
+  local PEDIDAS=" "
+  if [ "$SOLO_DADO" -eq 1 ]; then
+    if [ -z "$SOLO" ]; then error "--solo recibió una lista vacía."; exit 2; fi
+    IFS=',' read -ra LISTA_P <<< "$(printf '%s' "$SOLO" | tr 'A-Z' 'a-z')"
+    for p in "${LISTA_P[@]}"; do
+      p=${p// /}; [ -n "$p" ] || continue
+      if ! k=$(normaliza "$p"); then error "Sección desconocida: '$p'."; exit 2; fi
+      PEDIDAS="$PEDIDAS$k "
+    done
+  else
+    for k in "${SEC_KEYS[@]}"; do PEDIDAS="$PEDIDAS$k "; done
+  fi
+
+  # Con un archivo --full, se necesita su lista (dry-run) o extraerlo completo (real)
+  local FULL_PFX_ROOT=""
+  if [ -n "$FULL_ARCH" ]; then
+    tar -tzf "$FULL_ARCH" 2>/dev/null > "$TMPD/lst.full" || true
+  fi
+
+  # item_hay <índice_sec> <dest> <dir_fuente>
+  # (en dry-run con archivos se consulta la lista; si no, se consulta el disco)
+  RESTA_KEYS=()   # secciones a restaurar, en orden
+  for k in "${ORDEN_REST[@]}"; do
+    case "$PEDIDAS" in *" $k "*) ;; *) continue ;; esac
+    i=$(idx_sec "$k")
+    if [ -n "${SRC_ARCH[$i]}" ] || [ -n "$FULL_DIR" ] || [ -n "$FULL_ARCH" ]; then
+      RESTA_KEYS+=("$k")
+    else
+      printf '  %s· %s: no viene en este respaldo%s\n' "$GRIS" "${SEC_NOMS[$i]}" "$NC"
+    fi
+  done
+  if [ ${#RESTA_KEYS[@]} -eq 0 ]; then error "Nada que restaurar con esa selección."; exit 1; fi
+
+  # --- Chequeos previos ---
+  fase "[2/4] 🛡  Chequeos previos"
+  local bloqueo=0
+  for k in "${RESTA_KEYS[@]}"; do
+    if [ "$REAL" -eq 1 ] && [ "$DRY" -eq 0 ]; then
+      if [ "$k" = brave ] && pgrep -x "Brave Browser" >/dev/null 2>&1; then
+        error "Brave está abierto. Ciérralo por completo (Cmd+Q)."; bloqueo=1
+      fi
+      if [ "$k" = claude ] && { pgrep -x "Claude" >/dev/null 2>&1 || pgrep -x "claude" >/dev/null 2>&1; }; then
+        error "Claude (app o Claude Code) está abierto. Ciérralo y corre esto desde una Terminal normal: ./respaldo-mac.sh restaurar <respaldo> --solo claude"
+        bloqueo=1
+      fi
+    fi
+  done
+  if [ "$bloqueo" -eq 1 ]; then exit 1; fi
+  printf '  %s✔%s Nada bloquea la restauración\n' "$VERDE" "$NC"
+  if [ "$REAL" -eq 0 ]; then printf '  %s•%s Destino de prueba: %s\n' "$MAG" "$NC" "$DEST_HOME"; fi
+
+  # --- Plan ---
+  fase "[3/4] 🗂  Plan"
+  local est="reemplazar (lo existente se mueve a .antes-$SELLO, nunca se borra)"
+  if [ "$MEZCLAR" -eq 1 ]; then est="mezclar (solo agrega lo que falta o es más viejo; no pisa lo más nuevo)"; fi
+  printf '  %sEstrategia:%s %s\n' "$GRIS" "$NC" "$est"
+  printf '  %sSecciones:%s ' "$GRIS" "$NC"
+  for k in "${RESTA_KEYS[@]}"; do printf '%s ' "${SEC_NOMS[$(idx_sec "$k")]}"; done
+  printf '\n'
+  if [ "$DRY" -eq 1 ]; then
+    local rel dest disp opt tgt
+    local lst pre
+    for k in "${RESTA_KEYS[@]}"; do
+      i=$(idx_sec "$k")
+      lst=""
+      if [ -n "${SRC_ARCH[$i]}" ]; then lst=$(tar -tzf "${SRC_ARCH[$i]}" 2>/dev/null || true)
+      elif [ -n "$FULL_ARCH" ]; then lst=$(cat "$TMPD/lst.full")
+      fi
+      while IFS='|' read -r rel dest disp opt; do
+        if [ "$rel" = "@brewfile" ]; then tgt="$DEST_HOME/Brewfile"; else tgt="$DEST_HOME/$rel"; fi
+        # ¿viene este elemento en el respaldo?
+        if [ -n "$lst" ]; then
+          if [ "$k" = claude ] && [ -n "$FULL_ARCH" ]; then pre="Claudio/"; else pre=""; fi
+          if ! grep -qF "/$pre$dest" <<< "$lst"; then continue; fi
+        elif [ -n "$FULL_DIR" ]; then
+          if [ "$k" = claude ]; then [ -e "$FULL_DIR/Claudio/$dest" ] || continue; else [ -e "$FULL_DIR/$dest" ] || continue; fi
+        fi
+        if [ -e "$tgt" ]; then
+          if [ "$MEZCLAR" -eq 1 ]; then p="se mezclaría en"; else p="se movería a .antes y se reemplazaría"; fi
+        else p="se crearía"; fi
+        printf '  %s•%s %s %s: %s\n' "$MAG" "$NC" "$disp" "$p" "${tgt/#$HOME/~}"
+      done <<< "$(items_de "$k")"
+    done
+    aviso "Modo --dry-run: no se tocó nada."
+    exit 0
+  fi
+  if [ "$SI" -eq 0 ]; then
+    printf '%s¿Continuar? (s/N) %s' "$NEG" "$NC"
+    read -r resp || resp=""
+    case "$resp" in s | S | si | SI | sí | Sí) ;; *) echo "Cancelado, no se tocó nada."; exit 0 ;; esac
+  fi
+
+  # --- Restaurar ---
+  fase "[4/4] ♻️  Restaurando"
+  if [ -n "$FULL_ARCH" ]; then
+    mkdir -p "$TMPD/xfull"
+    tar -xzf "$FULL_ARCH" -C "$TMPD/xfull" 2>>"$ERR_LOG" &
+    con_giro $! "Descomprimiendo el archivo completo (temporal)…"
+    wait $! || true
+    top=$(ls "$TMPD/xfull" | head -1)
+    FULL_DIR="$TMPD/xfull/$top"
+  fi
+  local OKS=() OMIT=() ANTES_LIST=() FALLAS=0 BREW_OK=0 PERMS_MSG="" src base rel dest disp opt tgt ant rc pid
+  for k in "${RESTA_KEYS[@]}"; do
+    i=$(idx_sec "$k")
+    # directorio que contiene los destinos de esta sección
+    if [ -n "${SRC_ARCH[$i]}" ]; then
+      mkdir -p "$TMPD/x$i"
+      tar -xzf "${SRC_ARCH[$i]}" -C "$TMPD/x$i" 2>>"$ERR_LOG" &
+      con_giro $! "Descomprimiendo ${SEC_NOMS[$i]}…"
+      wait $! || true
+      base="$TMPD/x$i/$(ls "$TMPD/x$i" | head -1)"
+    elif [ "$k" = claude ]; then base="$FULL_DIR/Claudio"
+    else base=$FULL_DIR; fi
+    while IFS='|' read -r rel dest disp opt; do
+      src="$base/$dest"
+      if [ "$rel" = "@brewfile" ]; then tgt="$DEST_HOME/Brewfile"; else tgt="$DEST_HOME/$rel"; fi
+      if [ ! -e "$src" ]; then
+        if [ "$opt" -eq 0 ]; then printf '  %s⚠ %s no venía en el respaldo%s\n' "$AMAR" "$disp" "$NC"; OMIT+=("$disp"); fi
+        continue
+      fi
+      mkdir -p "$(dirname "$tgt")"
+      rc=0
+      if [ "$MEZCLAR" -eq 1 ] && [ -e "$tgt" ]; then
+        if [ -d "$src" ]; then
+          rsync -a --update "$src/" "$tgt/" 2>>"$ERR_LOG" & pid=$!
+        else
+          { [ "$src" -nt "$tgt" ] && cp -p "$src" "$tgt"; true; } 2>>"$ERR_LOG" & pid=$!
+        fi
+        con_giro "$pid" "Mezclando $disp…"
+        wait "$pid" || rc=$?
+      else
+        if [ -e "$tgt" ] || [ -L "$tgt" ]; then
+          ant=$(nombre_antes "$tgt")
+          mv "$tgt" "$ant"
+          ANTES_LIST+=("$ant")
+        fi
+        ditto "$src" "$tgt" 2>>"$ERR_LOG" & pid=$!
+        con_giro "$pid" "Copiando $disp…"
+        wait "$pid" || rc=$?
+      fi
+      if [ "$rc" -eq 0 ]; then
+        printf '  %s✔%s %s %s→ %s%s\n' "$VERDE" "$NC" "$disp" "$GRIS" "${tgt/#$HOME/~}" "$NC"
+        OKS+=("$disp")
+        if [ "$rel" = "@brewfile" ]; then BREW_OK=1; fi
+      else
+        printf '  %s✖ %s falló (código %s)%s\n' "$ROJO" "$disp" "$rc" "$NC"
+        FALLAS=$((FALLAS + 1))
+      fi
+    done <<< "$(items_de "$k")"
+    rm -rf "$TMPD/x$i"
+    if [ "$k" = ssh ] || [ "$k" = gpg ]; then
+      if [ "$k" = ssh ]; then arreglar_permisos "$DEST_HOME/.ssh"; else arreglar_permisos "$DEST_HOME/.gnupg"; fi
+      printf '  %s🔐 permisos de %s: %d ajustes%s\n' "$GRIS" "$k" "$PERM_CAMBIOS" "$NC"
+    fi
+  done
+
+  # Brewfile -> opcional brew bundle install
+  local BREW_CMD="brew bundle install --file=\"\$HOME/Brewfile\""
+  if [ "$BREW_OK" -eq 1 ] && [ "$CONBREW" -eq 1 ] && [ "$REAL" -eq 1 ]; then
+    if command -v brew >/dev/null 2>&1; then
+      fase "🍺 Instalando con Homebrew (puede tardar)"
+      brew bundle install --file="$DEST_HOME/Brewfile" || { aviso "brew bundle reportó errores."; FALLAS=$((FALLAS + 1)); }
+    else
+      aviso "Homebrew no está instalado: se omitió --con-brew."
+    fi
+  fi
+
+  # --- Resumen ---
+  echo
+  if [ "$FALLAS" -eq 0 ]; then
+    printf '%s%s✔ Restauración lista en %s.%s %d elementos.\n' "$VERDE" "$NEG" "$(fmt_t $(($(date +%s) - GLOBAL_INI)))" "$NC" "${#OKS[@]}"
+  else
+    printf '%s%s⚠ Terminó con %d fallas.%s Revisa lo marcado arriba.\n' "$AMAR" "$NEG" "$FALLAS" "$NC"
+  fi
+  if [ ${#ANTES_LIST[@]} -gt 0 ]; then
+    printf '%sLo anterior se guardó (puedes borrarlo cuando confirmes que todo está bien):%s\n' "$GRIS" "$NC"
+    for a in "${ANTES_LIST[@]}"; do printf '  %s\n' "${a/#$HOME/~}"; done
+  fi
+  if [ -s "$ERR_LOG" ]; then
+    local LOG_FINAL="$DEST_HOME/${FECHA}-restauracion-errores.log"
+    [ "$REAL" -eq 1 ] && LOG_FINAL="$DESTINO/${FECHA}-restauracion-errores.log"
+    { echo "=== $(date '+%F %T') ==="; cat "$ERR_LOG"; } >> "$LOG_FINAL"
+    aviso "Hubo avisos. Detalle en: $LOG_FINAL"
+  fi
+  if [ "$BREW_OK" -eq 1 ] && [ "$CONBREW" -eq 0 ]; then
+    printf '\n%s🍺 Para instalar tus paquetes de Homebrew, copia y pega:%s\n  %s%s%s\n' "$NEG" "$NC" "$CIAN" "$BREW_CMD" "$NC"
+  fi
+  for k in ${OKS[@]+"${OKS[@]}"}; do
+    if [ "$k" = "Brave (perfil)" ]; then
+      aviso "Brave: si restauraste en OTRO Mac, contraseñas y cookies no se descifran (llave del Keychain)."
+      printf '%s  Importa tu CSV en brave://settings/passwords y vuelve a iniciar sesión.%s\n' "$GRIS" "$NC"
+    fi
+  done
+  [ "$FALLAS" -eq 0 ] || exit 1
+}
+
+# ============================================================================================
 # Despacho de subcomandos
 # ============================================================================================
 main() {
@@ -747,6 +1073,7 @@ main() {
   case "$cmd" in
     respaldar) shift; cmd_respaldar "$@" ;;
     --full | --solo | --solo=*) cmd_respaldar "$@" ;; # compatibilidad: banderas sueltas = respaldar
+    restaurar) shift; cmd_restaurar "$@" ;;
     lista | --lista) mostrar_lista ;;
     "" | ayuda | help | -h | -help | --help) mostrar_ayuda ;;
     *) error "Subcomando desconocido: $cmd"; echo "Usa ./respaldo-mac.sh ayuda para ver las opciones." >&2; exit 2 ;;
