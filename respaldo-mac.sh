@@ -415,6 +415,13 @@ mostrar_lista() {
 # ============================================================================================
 # Subcomando: respaldar
 # ============================================================================================
+# Deja una copia de esta herramienta dentro de la carpeta del respaldo, para poder restaurar en otro Mac.
+copiar_herramienta() {
+  if [ -f "$SCRIPT_PATH" ] && [ -d "$RAIZ" ]; then
+    cp "$SCRIPT_PATH" "$RAIZ/respaldo-mac.sh" 2>/dev/null && chmod +x "$RAIZ/respaldo-mac.sh" || true
+  fi
+}
+
 cmd_respaldar() {
   local MODO=seccionado SOLO_DADO=0 SOLO="" TOTF
   while [ $# -gt 0 ]; do
@@ -664,6 +671,7 @@ cmd_respaldar() {
     done
     fin
 
+    copiar_herramienta
     fase "[4/4] 🗜  Comprimiendo -> $ARCHIVO"
     INI=$(date +%s)
     lanzar_tar "$ARCHIVO" "$DESTINO" "$FECHA"
@@ -728,6 +736,7 @@ cmd_respaldar() {
       ARCHIVOS_HECHOS+=("$RAIZ/$nom.tar.gz")
     done
     fin
+    copiar_herramienta
   fi
 
   # --- Resumen ---
@@ -739,6 +748,7 @@ cmd_respaldar() {
   if [ "$MODO" = full ]; then
     printf '%sCarpeta sin comprimir conservada en:%s %s\n' "$GRIS" "$NC" "$RAIZ"
   fi
+  printf '%sPara restaurar:%s ./respaldo-mac.sh restaurar "%s"  %s(el script viaja dentro de esa carpeta)%s\n' "$GRIS" "$NC" "${RAIZ/#$HOME/~}" "$GRIS" "$NC"
   for ((s = 0; s < NS; s++)); do
     if [ "${SEL_KEYS[$s]}" = brave ] && [ "${SEC_ESTADO[$s]}" -ne 3 ]; then
       aviso "Brave: contraseñas y cookies solo se descifran en este Mac (su llave vive en tu Keychain)."
