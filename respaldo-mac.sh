@@ -1066,6 +1066,280 @@ cmd_restaurar() {
 }
 
 # ============================================================================================
+# Menú interactivo
+# ============================================================================================
+SCRIPT_PATH=$0
+case "$SCRIPT_PATH" in /*) ;; *) SCRIPT_PATH="$PWD/$SCRIPT_PATH" ;; esac
+
+hay_tty() { [ -t 0 ] && [ -t 1 ]; }
+
+leer_tecla() { # TECLA = arriba|abajo|espacio|enter|q|a|n|otra
+  local k r=""
+  IFS= read -rsn1 k || { TECLA=q; return; }
+  case "$k" in
+    $'\033') read -rsn2 -t 1 r || true
+      case "$r" in '[A') TECLA=arriba ;; '[B') TECLA=abajo ;; *) TECLA=otra ;; esac ;;
+    ' ') TECLA=espacio ;;
+    '') TECLA=enter ;;
+    q | Q) TECLA=q ;;
+    a | A) TECLA=a ;;
+    n | N) TECLA=n ;;
+    *) TECLA=otra ;;
+  esac
+}
+
+# menu_unico <título> <opciones...>  -> MENU_SEL (índice) ; 255 = salir
+menu_unico() {
+  local titulo=$1 n i pos=0 resp
+  shift
+  local ops=("$@")
+  n=${#ops[@]}
+  if ! hay_tty; then
+    printf '\n%s%s%s\n' "$NEG" "$titulo" "$NC"
+    for ((i = 0; i < n; i++)); do printf '  %d) %s\n' $((i + 1)) "${ops[$i]}"; done
+    printf 'Elige (1-%d, q = salir): ' "$n"
+    read -r resp || resp=q
+    case "$resp" in q | Q | "") MENU_SEL=255 ;; *[!0-9]*) MENU_SEL=255 ;;
+      *) if [ "$resp" -ge 1 ] && [ "$resp" -le "$n" ]; then MENU_SEL=$((resp - 1)); else MENU_SEL=255; fi ;;
+    esac
+    return
+  fi
+  printf '\n%s%s%s %s(↑↓ mover · Enter elegir · q salir)%s\n' "$NEG" "$titulo" "$NC" "$GRIS" "$NC"
+  printf '\033[?25l'
+  while true; do
+    for ((i = 0; i < n; i++)); do
+      if [ "$i" -eq "$pos" ]; then printf '\033[K  %s%s▶ %s%s\n' "$MAG" "$NEG" "${ops[$i]}" "$NC"
+      else printf '\033[K    %s\n' "${ops[$i]}"; fi
+    done
+    leer_tecla
+    printf '\033[%dA' "$n"
+    case "$TECLA" in
+      arriba) pos=$(((pos + n - 1) % n)) ;;
+      abajo) pos=$(((pos + 1) % n)) ;;
+      enter) MENU_SEL=$pos; break ;;
+      q) MENU_SEL=255; break ;;
+    esac
+  done
+  for ((i = 0; i < n; i++)); do printf '\033[K\n'; done
+  printf '\033[%dA\033[?25h' "$n"
+  if [ "$MENU_SEL" -ne 255 ]; then printf '  %s✔ %s%s\n' "$VERDE" "${ops[$MENU_SEL]}" "$NC"; fi
+}
+
+# menu_multi <título> <opciones...> con MULTI_ON (array de 0/1 inicial) y MULTI_BLOQ (1 = no seleccionable)
+# resultado en MULTI_ON ; MULTI_OK=0 si cancela
+menu_multi() {
+  local titulo=$1 n i pos=0 resp mk
+  shift
+  local ops=("$@")
+  n=${#ops[@]}
+  MULTI_OK=1
+  if ! hay_tty; then
+    printf '\n%s%s%s\n' "$NEG" "$titulo" "$NC"
+    for ((i = 0; i < n; i++)); do
+      if [ "${MULTI_BLOQ[$i]:-0}" -eq 1 ]; then mk="-"; elif [ "${MULTI_ON[$i]}" -eq 1 ]; then mk="x"; else mk=" "; fi
+      printf '  %d) [%s] %s\n' $((i + 1)) "$mk" "${ops[$i]}"
+    done
+    printf 'Números separados por coma (vacío = los marcados, q = cancelar): '
+    read -r resp || resp=q
+    if [ "$resp" = q ]; then MULTI_OK=0; return; fi
+    if [ -n "$resp" ]; then
+      for ((i = 0; i < n; i++)); do MULTI_ON[$i]=0; done
+      IFS=',' read -ra _nums <<< "$resp"
+      for p in "${_nums[@]}"; do
+        p=${p// /}
+        case "$p" in *[!0-9]* | "") continue ;; esac
+        if [ "$p" -ge 1 ] && [ "$p" -le "$n" ] && [ "${MULTI_BLOQ[$((p - 1))]:-0}" -eq 0 ]; then MULTI_ON[$((p - 1))]=1; fi
+      done
+    fi
+    return
+  fi
+  printf '\n%s%s%s\n%s(↑↓ mover · espacio marcar · a todo · n nada · Enter listo · q cancelar)%s\n' "$NEG" "$titulo" "$NC" "$GRIS" "$NC"
+  printf '\033[?25l'
+  while true; do
+    for ((i = 0; i < n; i++)); do
+      if [ "${MULTI_BLOQ[$i]:-0}" -eq 1 ]; then mk="${GRIS}·${NC}"
+      elif [ "${MULTI_ON[$i]}" -eq 1 ]; then mk="${VERDE}◉${NC}"; else mk="○"; fi
+      if [ "$i" -eq "$pos" ]; then printf '\033[K  %s▶%s %s %s%s%s\n' "$MAG" "$NC" "$mk" "$NEG" "${ops[$i]}" "$NC"
+      elif [ "${MULTI_BLOQ[$i]:-0}" -eq 1 ]; then printf '\033[K    %s %s%s%s\n' "$mk" "$GRIS" "${ops[$i]}" "$NC"
+      else printf '\033[K    %s %s\n' "$mk" "${ops[$i]}"; fi
+    done
+    leer_tecla
+    printf '\033[%dA' "$n"
+    case "$TECLA" in
+      arriba) pos=$(((pos + n - 1) % n)) ;;
+      abajo) pos=$(((pos + 1) % n)) ;;
+      espacio) if [ "${MULTI_BLOQ[$pos]:-0}" -eq 0 ]; then MULTI_ON[$pos]=$((1 - MULTI_ON[$pos])); fi ;;
+      a) for ((i = 0; i < n; i++)); do if [ "${MULTI_BLOQ[$i]:-0}" -eq 0 ]; then MULTI_ON[$i]=1; fi; done ;;
+      n) for ((i = 0; i < n; i++)); do MULTI_ON[$i]=0; done ;;
+      enter) break ;;
+      q) MULTI_OK=0; break ;;
+    esac
+  done
+  for ((i = 0; i < n; i++)); do printf '\033[K\n'; done
+  printf '\033[%dA\033[?25h' "$n"
+}
+
+pregunta_sn() { # pregunta_sn <texto> <defecto s|n>: devuelve 0 si sí
+  local resp def=$2 hint="(S/n)"
+  if [ "$def" = n ]; then hint="(s/N)"; fi
+  printf '%s%s %s%s ' "$NEG" "$1" "$hint" "$NC"
+  read -r resp || resp=""
+  [ -z "$resp" ] && resp=$def
+  case "$resp" in s | S | si | SI | sí | Sí) return 0 ;; *) return 1 ;; esac
+}
+
+tam_sec_kb() { # tam_sec_kb <clave>: KB estimados de una sección (0 si no existe)
+  local k=$1 rel dest disp opt o t=0 x pats kb
+  while IFS='|' read -r rel dest disp opt; do
+    [ "$rel" = "@brewfile" ] && continue
+    o="$HOME/$rel"
+    [ -e "$o" ] || continue
+    pats=()
+    while IFS= read -r x; do if [ -n "$x" ]; then pats+=("$x"); fi; done <<< "$(excl_sec "$k")"
+    kb=$(tam_sin_excl "$o" ${pats[@]+"${pats[@]}"})
+    t=$((t + kb))
+  done <<< "$(items_de "$k")"
+  echo "$t"
+}
+
+menu_respaldar() {
+  local i k tam n=${#SEC_KEYS[@]} ops=() sel="" args=()
+  printf '\n%sMidiendo tamaños…%s\n' "$GRIS" "$NC"
+  MULTI_ON=(); MULTI_BLOQ=()
+  for ((i = 0; i < n; i++)); do
+    k=${SEC_KEYS[$i]}
+    tam=$(tam_sec_kb "$k")
+    if [ "$tam" -gt 0 ]; then
+      ops+=("$(printf '%-10s %9s' "${SEC_NOMS[$i]}" "$(fmt_tam "$tam")")"); MULTI_BLOQ[$i]=0; MULTI_ON[$i]=1
+    else
+      ops+=("$(printf '%-10s %9s' "${SEC_NOMS[$i]}" "no existe")"); MULTI_BLOQ[$i]=1; MULTI_ON[$i]=0
+    fi
+    if [ "$k" = brave ] && pgrep -x "Brave Browser" >/dev/null 2>&1; then
+      ops[$i]="${ops[$i]}  (Brave abierto)"; MULTI_BLOQ[$i]=1; MULTI_ON[$i]=0
+    fi
+  done
+  menu_multi "📦 ¿Qué quieres respaldar?" "${ops[@]}"
+  [ "$MULTI_OK" -eq 1 ] || { echo "Cancelado."; return; }
+  for ((i = 0; i < n; i++)); do
+    if [ "${MULTI_ON[$i]}" -eq 1 ]; then sel="$sel${sel:+,}${SEC_KEYS[$i]}"; fi
+  done
+  if [ -z "$sel" ]; then echo "No marcaste nada."; return; fi
+  menu_unico "🗜  ¿Cómo lo guardo?" "Un archivo por sección (recomendado)" "Un solo archivo (--full, conserva también la carpeta)"
+  [ "$MENU_SEL" -ne 255 ] || { echo "Cancelado."; return; }
+  args=(--solo "$sel")
+  if [ "$MENU_SEL" -eq 1 ]; then args+=(--full); fi
+  printf '\n%sSe respaldará:%s %s\n%sDestino:%s %s/%s\n' "$GRIS" "$NC" "$sel" "$GRIS" "$NC" "${DESTINO/#$HOME/~}" "$FECHA"
+  pregunta_sn "¿Empezar?" s || { echo "Cancelado."; return; }
+  ( cmd_respaldar "${args[@]}" ) || true
+  if [ -d "$RAIZ" ] && pregunta_sn "¿Abrir la carpeta en Finder?" n; then open "$RAIZ" 2>/dev/null || true; fi
+}
+
+# lista carpetas DiaMesAño (y .tar.gz sueltos) en ~/Downloads
+listar_respaldos() { # llena RESP_RUTAS (arreglo)
+  local f
+  RESP_RUTAS=()
+  for f in "$DESTINO"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9]; do
+    [ -d "$f" ] && RESP_RUTAS+=("$f")
+  done
+  for f in "$DESTINO"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9].tar.gz; do
+    [ -f "$f" ] && [ ! -d "${f%.tar.gz}" ] && RESP_RUTAS+=("$f")
+  done
+  return 0
+}
+
+menu_ver() {
+  local f n nombre tam
+  listar_respaldos
+  if [ ${#RESP_RUTAS[@]} -eq 0 ]; then aviso "No hay respaldos en ${DESTINO/#$HOME/~}."; return; fi
+  printf '\n%sRespaldos en %s:%s\n' "$NEG" "${DESTINO/#$HOME/~}" "$NC"
+  for f in "${RESP_RUTAS[@]}"; do
+    tam=$(du -sh "$f" 2>/dev/null | awk '{print $1}')
+    printf '  %s📁 %s%s  %s%s%s\n' "$CIAN" "$(basename "$f")" "$NC" "$GRIS" "$tam" "$NC"
+    if [ -d "$f" ]; then
+      for n in "$f"/*.tar.gz; do if [ -f "$n" ]; then printf '       %s%s%s\n' "$GRIS" "$(basename "$n")" "$NC"; fi; done
+    fi
+  done
+  return 0
+}
+
+menu_restaurar() {
+  local ops=() f i k sel="" args=() ORIG rutalibre
+  listar_respaldos
+  for f in ${RESP_RUTAS[@]+"${RESP_RUTAS[@]}"}; do ops+=("$(basename "$f")"); done
+  ops+=("Otra ruta…")
+  menu_unico "♻️  ¿Qué respaldo restauro?" "${ops[@]}"
+  [ "$MENU_SEL" -ne 255 ] || { echo "Cancelado."; return; }
+  if [ "$MENU_SEL" -eq $((${#ops[@]} - 1)) ]; then
+    printf 'Ruta de la carpeta o .tar.gz: '
+    read -r rutalibre || rutalibre=""
+    rutalibre=${rutalibre/#\~/$HOME}
+    ORIG=$rutalibre
+  else
+    ORIG=${RESP_RUTAS[$MENU_SEL]}
+  fi
+  if [ ! -e "$ORIG" ]; then error "No existe: $ORIG"; return; fi
+
+  # secciones presentes en el respaldo (carpeta seccionada: por nombre de archivo; si no, todas)
+  local n=${#SEC_KEYS[@]}
+  MULTI_ON=(); MULTI_BLOQ=(); ops=()
+  for ((i = 0; i < n; i++)); do
+    k=${SEC_KEYS[$i]}
+    MULTI_ON[$i]=1; MULTI_BLOQ[$i]=0
+    if [ -d "$ORIG" ] && ls "$ORIG"/*.tar.gz >/dev/null 2>&1 && ! ls "$ORIG/${SEC_NOMS[$i]}-"*.tar.gz >/dev/null 2>&1; then
+      MULTI_ON[$i]=0; MULTI_BLOQ[$i]=1
+    fi
+    ops+=("$(printf '%-10s' "${SEC_NOMS[$i]}")")
+  done
+  # orden de restauración visual no importa: el script restaura en su orden
+  menu_multi "🗂  ¿Qué secciones restauro?" "${ops[@]}"
+  [ "$MULTI_OK" -eq 1 ] || { echo "Cancelado."; return; }
+  for ((i = 0; i < n; i++)); do
+    if [ "${MULTI_ON[$i]}" -eq 1 ]; then sel="$sel${sel:+,}${SEC_KEYS[$i]}"; fi
+  done
+  if [ -z "$sel" ]; then echo "No marcaste nada."; return; fi
+  args=("$ORIG" --solo "$sel")
+
+  menu_unico "⚙️  Si algo ya existe en el destino…" \
+    "Reemplazar (lo actual se mueve a .antes-FECHA-HORA, no se borra)" \
+    "Mezclar (solo agrega lo que falta o es más viejo)"
+  [ "$MENU_SEL" -ne 255 ] || { echo "Cancelado."; return; }
+  if [ "$MENU_SEL" -eq 1 ]; then args+=(--mezclar); fi
+
+  menu_unico "📍 ¿Dónde restauro?" "En mi HOME real ($HOME)" "En una carpeta de prueba (--destino)"
+  [ "$MENU_SEL" -ne 255 ] || { echo "Cancelado."; return; }
+  if [ "$MENU_SEL" -eq 1 ]; then
+    printf 'Carpeta de prueba: '
+    read -r rutalibre || rutalibre=""
+    rutalibre=${rutalibre/#\~/$HOME}
+    if [ -z "$rutalibre" ]; then echo "Cancelado."; return; fi
+    args+=(--destino "$rutalibre")
+  elif command -v brew >/dev/null 2>&1 && pregunta_sn "¿Instalo también los paquetes de Homebrew si hay Brewfile?" n; then
+    args+=(--con-brew)
+  fi
+  if pregunta_sn "¿Hago primero una simulación (--dry-run)?" s; then
+    ( cmd_restaurar "${args[@]}" --dry-run ) || true
+    pregunta_sn "¿Restauro de verdad?" n || { echo "Listo, no se tocó nada."; return; }
+  fi
+  ( cmd_restaurar "${args[@]}" ) || true
+}
+
+menu_principal() {
+  local seguir=1
+  printf '%s%s╭────────────────────────────────╮\n│  💾 respaldo-mac · %s │\n╰────────────────────────────────╯%s\n' "$CIAN" "$NEG" "$FECHA" "$NC"
+  while [ "$seguir" -eq 1 ]; do
+    menu_unico "¿Qué quieres hacer?" "📦 Respaldar" "♻️  Restaurar" "📁 Ver respaldos existentes" "❓ Ayuda" "👋 Salir"
+    case "$MENU_SEL" in
+      0) menu_respaldar ;;
+      1) menu_restaurar ;;
+      2) menu_ver ;;
+      3) mostrar_ayuda ;;
+      *) seguir=0 ;;
+    esac
+  done
+  printf '%sHasta luego.%s\n' "$GRIS" "$NC"
+}
+
+# ============================================================================================
 # Despacho de subcomandos
 # ============================================================================================
 main() {
@@ -1075,7 +1349,9 @@ main() {
     --full | --solo | --solo=*) cmd_respaldar "$@" ;; # compatibilidad: banderas sueltas = respaldar
     restaurar) shift; cmd_restaurar "$@" ;;
     lista | --lista) mostrar_lista ;;
-    "" | ayuda | help | -h | -help | --help) mostrar_ayuda ;;
+    menu) menu_principal ;;
+    "") if hay_tty; then menu_principal; else mostrar_ayuda; fi ;;
+    ayuda | help | -h | -help | --help) mostrar_ayuda ;;
     *) error "Subcomando desconocido: $cmd"; echo "Usa ./respaldo-mac.sh ayuda para ver las opciones." >&2; exit 2 ;;
   esac
 }
