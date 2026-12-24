@@ -42,6 +42,11 @@ verifica "full .tar.gz" "$T/d2"
 echo "== --full (carpeta) =="
 R restaurar "$(ls -d "$FH/Downloads"/*/ | head -1)" --destino "$T/d3" --si >/dev/null 2>&1
 verifica "full carpeta" "$T/d3"
+echo "== Destino externo (--guardar-en) =="
+mkdir -p "$T/nas con espacio"
+R respaldar --guardar-en "$T/nas con espacio" >/dev/null 2>&1
+R restaurar "$T/nas con espacio"/[0-9]* --destino "$T/d4" --si >/dev/null 2>&1
+verifica "guardar-en" "$T/d4"
 echo "== Reemplazar guarda .antes =="
 echo otro > "$T/d3/.zshrc"
 R restaurar "$(ls -d "$FH/Downloads"/*/ | head -1)" --solo home --destino "$T/d3" --si >/dev/null 2>&1

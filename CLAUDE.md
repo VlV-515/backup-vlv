@@ -14,7 +14,7 @@ El usuario escribe y espera todo en español (mensajes, ayuda, comentarios). Man
 bash -n respaldo-mac.sh                      # chequeo de sintaxis (no hay linter)
 ./probar-ida-y-vuelta.sh                     # respaldo + restauración con HOME falso y comparación (seguro)
 ./respaldo-mac.sh                            # menú interactivo
-./respaldo-mac.sh respaldar [--full] [--solo a,b]
+./respaldo-mac.sh respaldar [--full] [--solo a,b] [--guardar-en /ruta]
 ./respaldo-mac.sh restaurar <carpeta|.tar.gz> [--solo a,b] [--mezclar] [--destino /ruta] [--dry-run] [--si] [--con-brew]
 ./respaldo-mac.sh lista | ayuda
 ```
@@ -40,6 +40,7 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 - **Modelo de secciones**: `SEC_KEYS`/`SEC_NOMS` (orden canónico, claves en minúscula y nombre de archivo) más tres funciones que hay que tocar juntas al agregar una sección: `items_de` (rutas, formato `ruta_en_HOME|destino_en_sección|nombre_a_mostrar|opcional`), `normaliza` (alias de `--solo`) y el texto de `mostrar_ayuda`. `excl_sec` declara patrones a excluir (hoy solo cachés de Brave). `opcional=1` omite en silencio lo que no exista; una sección cuyos items son todos opcionales se oculta en el respaldo completo y solo avisa si se pidió con `--solo`. La ruta especial `@brewfile` no se copia: se genera con `brew bundle dump` a `$TMPD/gen/Brewfile`.
 - **Modo seccionado (default)**: sin copia intermedia. Por sección arma un staging de symlinks en `$TMPD/stage/<Nombre>-<FECHA>/` y corre `tar -cH` (el `-H` sigue los symlinks de la línea de comandos pero no los de adentro), así el archivo queda con la carpeta contenedora fechada. Las exclusiones van como `--exclude "*/patrón"` vía `TAR_EXTRA`.
 - **Modo `--full`**: copia a `~/Downloads/<FECHA>/` (con `cp -R`, o `rsync -a --exclude` si la sección tiene exclusiones) y comprime todo en un solo `<FECHA>.tar.gz`; la carpeta copiada se conserva. La sección `claude` cae bajo `Claudio/`, el resto en la raíz con su ruta de destino.
+- **Destino externo (`--guardar-en`, NAS/disco)**: solo modo seccionado. La carpeta debe existir (un NAS desconectado no debe llenar el disco local). Por sección: si cabe en el disco local (dejando `MARGEN_KB`), `tar` a `$TMPD` y `enviar` (copia a `*.parcial`, `cmp`, renombra, borra local); si no cabe, `tar` directo al destino como `*.parcial` + `gzip -t`. Si falla, borra el parcial y muestra el comando `--solo` con lo que falta. No probar contra volúmenes reales: usa una carpeta del scratchpad.
 - **Colisiones**: seccionado puede correr varias veces el mismo día y suma secciones a la misma carpeta; aborta antes de tocar nada si alguna ya existe. `--full` aborta si existe la carpeta o el `.tar.gz` del día.
 - **Brave abierto**: en el respaldo completo la sección se omite con aviso; con `--solo brave` aborta. Se filtra al armar `SEL_KEYS`, antes de construir los items.
 - **Archivos ilegibles**: no abortan. `cp`/`tar` con error no fatal dejan la sección como "listo con avisos" (estado 4) y el detalle va a `~/Downloads/<FECHA>-errores.log` (se acumula con fecha). Es fatal solo si `tar` no deja archivo o el error parece de escritura/espacio, y entonces borra el archivo parcial.

@@ -346,6 +346,10 @@ ${NEG}Opciones de respaldar:${NC}
   --full            Un solo ~/Downloads/${FECHA}.tar.gz: copia todo a una carpeta y la comprime
                     (la carpeta sin comprimir se conserva)
   --solo a,b        Respalda solo esas secciones (separadas por coma, sin espacios)
+  --guardar-en /ruta  Guarda en un NAS o disco externo (la carpeta debe existir). Va sección por
+                    sección: comprime, envía, verifica y borra la copia local, así solo necesitas
+                    libre lo que pese la sección más grande. Si una no cabe, se comprime directo
+                    en el destino. No se combina con --full.
 
 ${NEG}Opciones de restaurar:${NC}
   --solo a,b        Restaura solo esas secciones
@@ -373,6 +377,7 @@ ${NEG}Ejemplos:${NC}
   ./respaldo-mac.sh respaldar                       Todo, un archivo por sección
   ./respaldo-mac.sh respaldar --solo sites          Solo Sites
   ./respaldo-mac.sh respaldar --solo sites,ssh      Sites y llaves SSH
+  ./respaldo-mac.sh respaldar --guardar-en /Volumes/MiNAS/respaldos   Todo, al NAS
   ./respaldo-mac.sh respaldar --full                Todo en un solo archivo
   ./respaldo-mac.sh respaldar --full --solo sites   Un solo archivo, solo con Sites
 
@@ -415,6 +420,40 @@ mostrar_lista() {
 # ============================================================================================
 # Subcomando: respaldar
 # ============================================================================================
+kb_libres() { # KB libres donde vive <ruta>; aguanta nombres de volumen con espacios
+  df -Pk "$1" | awk 'NR==2 { for (i = 2; i <= NF; i++) if ($i ~ /%$/) { print $(i - 1); exit } }'
+}
+
+MARGEN_KB=524288 # 512 MB que se dejan siempre libres en este Mac
+
+# enviar <archivo_local> <final>: copia al destino externo, compara byte por byte y borra el local.
+# Mientras no esté verificado, en el destino se llama <final>.parcial.
+enviar() {
+  local origen=$1 final=$2 parcial="$2.parcial" pid rc=0 total
+  total=$(kb_de "$origen")
+  ARCHIVO_ACTUAL=$parcial
+  ARCHIVO_PARCIAL=1
+  cp -X "$origen" "$parcial" 2>>"$ERR_LOG" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    printf '\r\033[K  %s📤 Enviando %s: %s de %s%s' "$CIAN" "$(basename "$final")" \
+      "$(fmt_tam "$(kb_de "$parcial")")" "$(fmt_tam "$total")" "$NC"
+    sleep 1
+  done
+  wait "$pid" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    cmp -s "$origen" "$parcial" &
+    con_giro $! "Verificando $(basename "$final") en el destino…"
+    wait $! || rc=$?
+  fi
+  printf '\r\033[K'
+  if [ "$rc" -eq 0 ]; then mv "$parcial" "$final" || rc=$?; fi
+  if [ "$rc" -ne 0 ]; then rm -f "$parcial" 2>/dev/null || true; fi
+  ARCHIVO_PARCIAL=0
+  rm -f "$origen"
+  return "$rc"
+}
+
 # Deja una copia de esta herramienta dentro de la carpeta del respaldo, para poder restaurar en otro Mac.
 copiar_herramienta() {
   if [ -f "$SCRIPT_PATH" ] && [ -d "$RAIZ" ]; then
@@ -423,7 +462,7 @@ copiar_herramienta() {
 }
 
 cmd_respaldar() {
-  local MODO=seccionado SOLO_DADO=0 SOLO="" TOTF
+  local MODO=seccionado SOLO_DADO=0 SOLO="" TOTF GUARDAR="" GUARDAR_DADO=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --full) MODO=full ;;
@@ -432,12 +471,35 @@ cmd_respaldar() {
         if [ $# -eq 0 ]; then error "--solo necesita una lista, ej: --solo sites,ssh"; exit 2; fi
         SOLO_DADO=1; SOLO=$1 ;;
       --solo=*) SOLO_DADO=1; SOLO=${1#--solo=} ;;
+      --guardar-en)
+        shift
+        if [ $# -eq 0 ]; then error "--guardar-en necesita una carpeta, ej: --guardar-en /Volumes/MiNAS/respaldos"; exit 2; fi
+        GUARDAR_DADO=1; GUARDAR=$1 ;;
+      --guardar-en=*) GUARDAR_DADO=1; GUARDAR=${1#--guardar-en=} ;;
       --lista) mostrar_lista; exit 0 ;;
       -h | -help | --help | help) mostrar_ayuda; exit 0 ;;
       *) error "Opción desconocida: $1"; echo "Usa --help para ver las opciones." >&2; exit 2 ;;
     esac
     shift
   done
+
+  # --- Destino externo (NAS, disco): la carpeta debe existir; así un NAS desconectado no llena este Mac ---
+  if [ "$GUARDAR_DADO" -eq 1 ]; then
+    if [ "$MODO" = full ]; then
+      error "--full no se puede combinar con --guardar-en: necesita copiar todo en este Mac antes de comprimir."
+      exit 2
+    fi
+    if [ -z "$GUARDAR" ] || [ ! -d "$GUARDAR" ]; then
+      error "No encuentro la carpeta de destino: '$GUARDAR'. ¿Está conectado el NAS o disco?"
+      exit 1
+    fi
+    GUARDAR=$(cd "$GUARDAR" && pwd)
+    local prueba="$GUARDAR/.prueba-escritura.$$"
+    if ! { : > "$prueba"; } 2>/dev/null; then error "No puedo escribir en $GUARDAR."; exit 1; fi
+    rm -f "$prueba"
+    RAIZ="$GUARDAR/$FECHA"
+    ARCHIVO="$RAIZ.tar.gz"
+  fi
 
   # --- Secciones elegidas (en orden canónico) ---
   local PEDIDAS=" " p k i s
@@ -608,15 +670,24 @@ cmd_respaldar() {
 
   # --- Espacio libre ---
   local LIBRE_KB
-  LIBRE_KB=$(df -k "$DESTINO" | awk 'NR==2 {print $4}')
-  printf '%sPor respaldar:%s %s%s%s · %sLibre en disco:%s %s%s%s\n' \
+  LIBRE_KB=$(kb_libres "$DESTINO")
+  printf '%sPor respaldar:%s %s%s%s · %sLibre en este Mac:%s %s%s%s\n' \
     "$GRIS" "$NC" "$CIAN" "$(fmt_tam "$TOTAL_KB")" "$NC" "$GRIS" "$NC" "$CIAN" "$(fmt_tam "$LIBRE_KB")" "$NC"
-  if [ "$LIBRE_KB" -lt "$TOTAL_KB" ]; then
-    error "Espacio insuficiente (peor caso: archivos incompresibles). Libera disco."
-    exit 1
-  fi
-  if [ "$MODO" = full ] && [ "$LIBRE_KB" -lt $((TOTAL_KB * 2)) ]; then
-    aviso "Puede no alcanzar para copia + archivo comprimido a la vez."
+  if [ -n "$GUARDAR" ]; then
+    local LIBRE_EXT
+    LIBRE_EXT=$(kb_libres "$GUARDAR")
+    printf '%sLibre en el destino:%s %s%s%s\n' "$GRIS" "$NC" "$CIAN" "$(fmt_tam "${LIBRE_EXT:-0}")" "$NC"
+    if [ "${LIBRE_EXT:-0}" -lt "$TOTAL_KB" ]; then
+      aviso "El destino puede quedarse sin espacio (depende de cuánto se comprima)."
+    fi
+  else
+    if [ "$LIBRE_KB" -lt "$TOTAL_KB" ]; then
+      error "Espacio insuficiente (peor caso: archivos incompresibles). Libera disco o usa --guardar-en."
+      exit 1
+    fi
+    if [ "$MODO" = full ] && [ "$LIBRE_KB" -lt $((TOTAL_KB * 2)) ]; then
+      aviso "Puede no alcanzar para copia + archivo comprimido a la vez."
+    fi
   fi
 
   local ARCHIVOS_HECHOS=() HECHO_KB destino_item d act rc EXC nom STAGE_ARGS h pc tam_arch NOM_COPIA NOM_ARCH
@@ -719,7 +790,17 @@ cmd_respaldar() {
       while IFS= read -r x; do
         if [ -n "$x" ]; then TAR_EXTRA+=(--exclude "*/$x"); fi
       done <<< "$(excl_sec "${SEL_KEYS[$s]}")"
-      lanzar_tar "$RAIZ/$nom.tar.gz" "$TMPD/stage" "${STAGE_ARGS[@]}"
+      # Con destino externo: si la sección cabe aquí, se comprime local y luego se envía;
+      # si no cabe, se comprime directo en el destino (sin ocupar este Mac).
+      local final="$RAIZ/$nom.tar.gz" salida="$RAIZ/$nom.tar.gz" via=""
+      if [ -n "$GUARDAR" ]; then
+        if [ $(($(kb_libres "$TMPD") - MARGEN_KB)) -gt "${SEC_TAM[$s]}" ]; then
+          via=local; salida="$TMPD/$nom.tar.gz"
+        else
+          via=directo; salida="$final.parcial"
+        fi
+      fi
+      lanzar_tar "$salida" "$TMPD/stage" "${STAGE_ARGS[@]}"
       while kill -0 "$TAR_PID" 2>/dev/null; do
         h=$(cat "$PROG" 2>/dev/null || echo 0)
         h=${h:-0}
@@ -728,12 +809,37 @@ cmd_respaldar() {
         sleep 1
       done
       terminar_tar "${SEL_NOM[$s]}"
-      ARCH_KB[$s]=$(kb_de "$RAIZ/$nom.tar.gz")
+      ARCH_KB[$s]=$(kb_de "$salida")
       if [ "$TAR_AVISOS" -eq 1 ]; then SEC_ESTADO[$s]=4; else SEC_ESTADO[$s]=2; fi
       HECHO_KB=$((HECHO_KB + SEC_TAM[$s]))
       construir_filas_sec "$s" 0
       barra "$HECHO_KB" "$TOTAL_KB" "$INI" "${FILAS[@]}"
-      ARCHIVOS_HECHOS+=("$RAIZ/$nom.tar.gz")
+      if [ -n "$via" ]; then
+        fin
+        local envio=0
+        if [ "$via" = local ]; then
+          enviar "$salida" "$final" || envio=1
+        else
+          # no hay copia local contra qué comparar: se comprueba que el .gz esté íntegro
+          ARCHIVO_ACTUAL=$salida; ARCHIVO_PARCIAL=1
+          gzip -t "$salida" 2>>"$ERR_LOG" &
+          con_giro $! "Verificando $nom.tar.gz en el destino…"
+          if wait $!; then mv "$salida" "$final" || envio=1; else envio=1; rm -f "$salida"; fi
+          ARCHIVO_PARCIAL=0
+        fi
+        if [ "$envio" -ne 0 ]; then
+          local faltan="" r
+          for ((r = s; r < NS; r++)); do
+            if [ "${SEC_ESTADO[$r]}" -ne 3 ]; then faltan="$faltan${faltan:+,}${SEL_KEYS[$r]}"; fi
+          done
+          error "No se pudo guardar $nom.tar.gz en el destino (¿se desconectó o se llenó?)."
+          error "Tus archivos originales están intactos. Para terminar lo que falta:"
+          printf '  ./respaldo-mac.sh respaldar --solo %s --guardar-en "%s"\n' "$faltan" "$GUARDAR" >&2
+          exit 1
+        fi
+        printf '\033[%dA\r' "$BLOQUE_L" # vuelve arriba del bloque para seguir redibujando en su lugar
+      fi
+      ARCHIVOS_HECHOS+=("$final")
     done
     fin
     copiar_herramienta
@@ -1212,6 +1318,33 @@ tam_sec_kb() { # tam_sec_kb <clave>: KB estimados de una sección (0 si no exist
   echo "$t"
 }
 
+# elegir_lugar <título>: deja en LUGAR la carpeta elegida (Descargas, un volumen o una ruta)
+elegir_lugar() {
+  local v ruta ops=("📥 Descargas de este Mac") rutas=("$DESTINO")
+  for v in /Volumes/*; do
+    if [ -d "$v" ] && [ ! -L "$v" ] && [ "$v" != /Volumes/Recovery ]; then
+      ops+=("💽 $(basename "$v")"); rutas+=("$v")
+    fi
+  done
+  ops+=("✏️  Escribir otra ruta…")
+  menu_unico "$1" "${ops[@]}"
+  [ "$MENU_SEL" -ne 255 ] || return 1
+  if [ "$MENU_SEL" -eq $((${#ops[@]} - 1)) ]; then
+    printf 'Carpeta (puedes arrastrarla aquí): '
+    read ruta || ruta="" # sin -r: así se quitan las \ que agrega el arrastre
+    LUGAR=${ruta/#\~/$HOME}
+  else
+    LUGAR=${rutas[$MENU_SEL]}
+    if [ "$MENU_SEL" -gt 0 ]; then
+      printf 'Subcarpeta dentro de %s (vacío = en la raíz): ' "$LUGAR"
+      read ruta || ruta=""
+      if [ -n "$ruta" ]; then LUGAR="$LUGAR/$ruta"; fi
+    fi
+  fi
+  if [ -z "$LUGAR" ]; then return 1; fi
+  return 0
+}
+
 menu_respaldar() {
   local i k tam n=${#SEC_KEYS[@]} ops=() sel="" args=()
   printf '\n%sMidiendo tamaños…%s\n' "$GRIS" "$NC"
@@ -1234,24 +1367,37 @@ menu_respaldar() {
     if [ "${MULTI_ON[$i]}" -eq 1 ]; then sel="$sel${sel:+,}${SEC_KEYS[$i]}"; fi
   done
   if [ -z "$sel" ]; then echo "No marcaste nada."; return; fi
-  menu_unico "🗜  ¿Cómo lo guardo?" "Un archivo por sección (recomendado)" "Un solo archivo (--full, conserva también la carpeta)"
-  [ "$MENU_SEL" -ne 255 ] || { echo "Cancelado."; return; }
+  elegir_lugar "💾 ¿Dónde lo guardo?" || { echo "Cancelado."; return; }
   args=(--solo "$sel")
-  if [ "$MENU_SEL" -eq 1 ]; then args+=(--full); fi
-  printf '\n%sSe respaldará:%s %s\n%sDestino:%s %s/%s\n' "$GRIS" "$NC" "$sel" "$GRIS" "$NC" "${DESTINO/#$HOME/~}" "$FECHA"
+  if [ "$LUGAR" = "$DESTINO" ]; then
+    menu_unico "🗜  ¿Cómo lo guardo?" "Un archivo por sección (recomendado)" "Un solo archivo (--full, conserva también la carpeta)"
+    [ "$MENU_SEL" -ne 255 ] || { echo "Cancelado."; return; }
+    if [ "$MENU_SEL" -eq 1 ]; then args+=(--full); fi
+  else
+    if [ ! -d "$LUGAR" ]; then
+      if [ -d "$(dirname "$LUGAR")" ] && pregunta_sn "No existe $LUGAR. ¿La creo?" s; then
+        mkdir "$LUGAR" || return 0
+      else
+        error "No existe: $LUGAR"; return
+      fi
+    fi
+    args+=(--guardar-en "$LUGAR")
+  fi
+  printf '\n%sSe respaldará:%s %s\n%sDestino:%s %s/%s\n' "$GRIS" "$NC" "$sel" "$GRIS" "$NC" "${LUGAR/#$HOME/~}" "$FECHA"
   pregunta_sn "¿Empezar?" s || { echo "Cancelado."; return; }
   ( cmd_respaldar "${args[@]}" ) || true
-  if [ -d "$RAIZ" ] && pregunta_sn "¿Abrir la carpeta en Finder?" n; then open "$RAIZ" 2>/dev/null || true; fi
+  if [ -d "$LUGAR/$FECHA" ] && pregunta_sn "¿Abrir la carpeta en Finder?" n; then open "$LUGAR/$FECHA" 2>/dev/null || true; fi
+  return 0
 }
 
 # lista carpetas DiaMesAño (y .tar.gz sueltos) en ~/Downloads
-listar_respaldos() { # llena RESP_RUTAS (arreglo)
-  local f
+listar_respaldos() { # listar_respaldos <carpeta>: llena RESP_RUTAS (arreglo)
+  local f base=$1
   RESP_RUTAS=()
-  for f in "$DESTINO"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9]; do
+  for f in "$base"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9]; do
     [ -d "$f" ] && RESP_RUTAS+=("$f")
   done
-  for f in "$DESTINO"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9].tar.gz; do
+  for f in "$base"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9].tar.gz; do
     [ -f "$f" ] && [ ! -d "${f%.tar.gz}" ] && RESP_RUTAS+=("$f")
   done
   return 0
@@ -1259,9 +1405,10 @@ listar_respaldos() { # llena RESP_RUTAS (arreglo)
 
 menu_ver() {
   local f n nombre tam
-  listar_respaldos
-  if [ ${#RESP_RUTAS[@]} -eq 0 ]; then aviso "No hay respaldos en ${DESTINO/#$HOME/~}."; return; fi
-  printf '\n%sRespaldos en %s:%s\n' "$NEG" "${DESTINO/#$HOME/~}" "$NC"
+  elegir_lugar "🔎 ¿Dónde busco?" || { echo "Cancelado."; return; }
+  listar_respaldos "$LUGAR"
+  if [ ${#RESP_RUTAS[@]} -eq 0 ]; then aviso "No hay respaldos en ${LUGAR/#$HOME/~}."; return; fi
+  printf '\n%sRespaldos en %s:%s\n' "$NEG" "${LUGAR/#$HOME/~}" "$NC"
   for f in "${RESP_RUTAS[@]}"; do
     tam=$(du -sh "$f" 2>/dev/null | awk '{print $1}')
     printf '  %s📁 %s%s  %s%s%s\n' "$CIAN" "$(basename "$f")" "$NC" "$GRIS" "$tam" "$NC"
@@ -1274,7 +1421,8 @@ menu_ver() {
 
 menu_restaurar() {
   local ops=() f i k sel="" args=() ORIG rutalibre
-  listar_respaldos
+  elegir_lugar "🔎 ¿Dónde está el respaldo?" || { echo "Cancelado."; return; }
+  listar_respaldos "$LUGAR"
   for f in ${RESP_RUTAS[@]+"${RESP_RUTAS[@]}"}; do ops+=("$(basename "$f")"); done
   ops+=("Otra ruta…")
   menu_unico "♻️  ¿Qué respaldo restauro?" "${ops[@]}"
