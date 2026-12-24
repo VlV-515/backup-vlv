@@ -294,6 +294,7 @@ terminar_tar() { # terminar_tar <etiqueta>
       error "tar falló en $et (código $rc):"
       head -5 "$TAR_ERR" >&2
       rm -f "$ARCHIVO_ACTUAL"
+      if [ -n "${GUARDAR:-}" ]; then pista_faltan; fi
       exit 1
     fi
     TAR_AVISOS=1
@@ -346,10 +347,9 @@ ${NEG}Opciones de respaldar:${NC}
   --full            Un solo ~/Downloads/${FECHA}.tar.gz: copia todo a una carpeta y la comprime
                     (la carpeta sin comprimir se conserva)
   --solo a,b        Respalda solo esas secciones (separadas por coma, sin espacios)
-  --guardar-en /ruta  Guarda en un NAS o disco externo (la carpeta debe existir). Va sección por
-                    sección: comprime, envía, verifica y borra la copia local, así solo necesitas
-                    libre lo que pese la sección más grande. Si una no cabe, se comprime directo
-                    en el destino. No se combina con --full.
+  --guardar-en /ruta  Guarda en un NAS o disco externo (la carpeta debe existir). Cada sección
+                    se comprime directo en el destino y se verifica: casi no ocupa espacio en
+                    este Mac. No se combina con --full.
 
 ${NEG}Opciones de restaurar:${NC}
   --solo a,b        Restaura solo esas secciones
@@ -424,34 +424,16 @@ kb_libres() { # KB libres donde vive <ruta>; aguanta nombres de volumen con espa
   df -Pk "$1" | awk 'NR==2 { for (i = 2; i <= NF; i++) if ($i ~ /%$/) { print $(i - 1); exit } }'
 }
 
-MARGEN_KB=524288 # 512 MB que se dejan siempre libres en este Mac
-
-# enviar <archivo_local> <final>: copia al destino externo, compara byte por byte y borra el local.
-# Mientras no esté verificado, en el destino se llama <final>.parcial.
-enviar() {
-  local origen=$1 final=$2 parcial="$2.parcial" pid rc=0 total
-  total=$(kb_de "$origen")
-  ARCHIVO_ACTUAL=$parcial
-  ARCHIVO_PARCIAL=1
-  cp -X "$origen" "$parcial" 2>>"$ERR_LOG" &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    printf '\r\033[K  %s📤 Enviando %s: %s de %s%s' "$CIAN" "$(basename "$final")" \
-      "$(fmt_tam "$(kb_de "$parcial")")" "$(fmt_tam "$total")" "$NC"
-    sleep 1
+# pista_faltan: si falla el destino externo, dice cómo terminar las secciones que faltan.
+# Usa las variables de cmd_respaldar (s, NS, SEC_ESTADO, SEL_KEYS, GUARDAR).
+pista_faltan() {
+  local faltan="" r
+  for ((r = s; r < NS; r++)); do
+    if [ "${SEC_ESTADO[$r]}" -ne 3 ]; then faltan="$faltan${faltan:+,}${SEL_KEYS[$r]}"; fi
   done
-  wait "$pid" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    cmp -s "$origen" "$parcial" &
-    con_giro $! "Verificando $(basename "$final") en el destino…"
-    wait $! || rc=$?
-  fi
-  printf '\r\033[K'
-  if [ "$rc" -eq 0 ]; then mv "$parcial" "$final" || rc=$?; fi
-  if [ "$rc" -ne 0 ]; then rm -f "$parcial" 2>/dev/null || true; fi
-  ARCHIVO_PARCIAL=0
-  rm -f "$origen"
-  return "$rc"
+  error "No se pudo guardar en el destino (¿se desconectó o se llenó?)."
+  error "Tus archivos originales están intactos. Para terminar lo que falta:"
+  printf '  ./respaldo-mac.sh respaldar --solo %s --guardar-en "%s"\n' "$faltan" "$GUARDAR" >&2
 }
 
 # Deja una copia de esta herramienta dentro de la carpeta del respaldo, para poder restaurar en otro Mac.
@@ -790,16 +772,10 @@ cmd_respaldar() {
       while IFS= read -r x; do
         if [ -n "$x" ]; then TAR_EXTRA+=(--exclude "*/$x"); fi
       done <<< "$(excl_sec "${SEL_KEYS[$s]}")"
-      # Con destino externo: si la sección cabe aquí, se comprime local y luego se envía;
-      # si no cabe, se comprime directo en el destino (sin ocupar este Mac).
-      local final="$RAIZ/$nom.tar.gz" salida="$RAIZ/$nom.tar.gz" via=""
-      if [ -n "$GUARDAR" ]; then
-        if [ $(($(kb_libres "$TMPD") - MARGEN_KB)) -gt "${SEC_TAM[$s]}" ]; then
-          via=local; salida="$TMPD/$nom.tar.gz"
-        else
-          via=directo; salida="$final.parcial"
-        fi
-      fi
+      # Con destino externo se comprime directo allá (sin copia local) como *.parcial;
+      # solo toma el nombre final cuando se verifica.
+      local final="$RAIZ/$nom.tar.gz" salida="$RAIZ/$nom.tar.gz"
+      if [ -n "$GUARDAR" ]; then salida="$final.parcial"; fi
       lanzar_tar "$salida" "$TMPD/stage" "${STAGE_ARGS[@]}"
       while kill -0 "$TAR_PID" 2>/dev/null; do
         h=$(cat "$PROG" 2>/dev/null || echo 0)
@@ -814,29 +790,15 @@ cmd_respaldar() {
       HECHO_KB=$((HECHO_KB + SEC_TAM[$s]))
       construir_filas_sec "$s" 0
       barra "$HECHO_KB" "$TOTAL_KB" "$INI" "${FILAS[@]}"
-      if [ -n "$via" ]; then
+      if [ -n "$GUARDAR" ]; then
         fin
         local envio=0
-        if [ "$via" = local ]; then
-          enviar "$salida" "$final" || envio=1
-        else
-          # no hay copia local contra qué comparar: se comprueba que el .gz esté íntegro
-          ARCHIVO_ACTUAL=$salida; ARCHIVO_PARCIAL=1
-          gzip -t "$salida" 2>>"$ERR_LOG" &
-          con_giro $! "Verificando $nom.tar.gz en el destino…"
-          if wait $!; then mv "$salida" "$final" || envio=1; else envio=1; rm -f "$salida"; fi
-          ARCHIVO_PARCIAL=0
-        fi
-        if [ "$envio" -ne 0 ]; then
-          local faltan="" r
-          for ((r = s; r < NS; r++)); do
-            if [ "${SEC_ESTADO[$r]}" -ne 3 ]; then faltan="$faltan${faltan:+,}${SEL_KEYS[$r]}"; fi
-          done
-          error "No se pudo guardar $nom.tar.gz en el destino (¿se desconectó o se llenó?)."
-          error "Tus archivos originales están intactos. Para terminar lo que falta:"
-          printf '  ./respaldo-mac.sh respaldar --solo %s --guardar-en "%s"\n' "$faltan" "$GUARDAR" >&2
-          exit 1
-        fi
+        ARCHIVO_ACTUAL=$salida; ARCHIVO_PARCIAL=1
+        gzip -t "$salida" 2>>"$ERR_LOG" &
+        con_giro $! "Verificando $nom.tar.gz en el destino…"
+        if wait $!; then mv "$salida" "$final" || envio=1; else envio=1; rm -f "$salida"; fi
+        ARCHIVO_PARCIAL=0
+        if [ "$envio" -ne 0 ]; then pista_faltan; exit 1; fi
         printf '\033[%dA\r' "$BLOQUE_L" # vuelve arriba del bloque para seguir redibujando en su lugar
       fi
       ARCHIVOS_HECHOS+=("$final")
