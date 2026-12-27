@@ -1120,7 +1120,8 @@ cmd_restaurar() {
   # --- Resumen ---
   echo
   if [ "$FALLAS" -eq 0 ]; then
-    printf '%s%s✔ Restauración lista en %s.%s %d elementos.\n' "$VERDE" "$NEG" "$(fmt_t $(($(date +%s) - GLOBAL_INI)))" "$NC" "${#OKS[@]}"
+    printf '%s%s✔ Restauración lista en %s.%s %d elementos. %sInició %s · terminó %s%s\n' "$VERDE" "$NEG" "$(fmt_t $(($(date +%s) - GLOBAL_INI)))" "$NC" "${#OKS[@]}" \
+      "$GRIS" "$HORA_INI" "$(date +%H:%M:%S)" "$NC"
   else
     printf '%s%s⚠ Terminó con %d fallas.%s Revisa lo marcado arriba.\n' "$AMAR" "$NEG" "$FALLAS" "$NC"
   fi
@@ -1452,8 +1453,21 @@ menu_restaurar() {
   if pregunta_sn "¿Hago primero una simulación (--dry-run)?" s; then
     ( cmd_restaurar "${args[@]}" --dry-run ) || true
     pregunta_sn "¿Restauro de verdad?" n || { echo "Listo, no se tocó nada."; return; }
+  else
+    pregunta_sn "¿Empiezo a restaurar?" n || { echo "Cancelado, no se tocó nada."; return; }
   fi
-  ( cmd_restaurar "${args[@]}" ) || true
+  # ya se confirmó aquí: --si evita preguntar dos veces
+  set +e
+  ( set -e; cmd_restaurar "${args[@]}" --si )
+  MENU_RC=$?
+  set -e
+  MENU_FIN=1 # terminada la restauración, el programa se cierra
+  if [ "$MENU_RC" -eq 0 ]; then
+    printf '\n%s%s🏁 Restauración terminada.%s\n' "$VERDE" "$NEG" "$NC"
+  else
+    printf '\n%s%s✖ La restauración terminó con errores (%s). Revisa los mensajes de arriba.%s\n' "$ROJO" "$NEG" "$(date +%H:%M:%S)" "$NC"
+  fi
+  return 0
 }
 
 menu_principal() {
