@@ -305,6 +305,8 @@ terminar_tar() { # terminar_tar <etiqueta>
 
 # iniciar_sesion: temporales, log de errores y manejo de Ctrl+C. Se llama al empezar cada subcomando.
 iniciar_sesion() {
+  GLOBAL_INI=$(date +%s)
+  HORA_INI=$(date +%H:%M:%S)
   TMPD=$(mktemp -d)
   ERR_LOG="$TMPD/errores.log"
   : > "$ERR_LOG"
@@ -809,7 +811,8 @@ cmd_respaldar() {
 
   # --- Resumen ---
   local a LOG_FINAL
-  printf '%s%s✔ Listo en %s.%s\n' "$VERDE" "$NEG" "$(fmt_t $(($(date +%s) - GLOBAL_INI)))" "$NC"
+  printf '%s%s✔ Listo en %s.%s %sInició %s · terminó %s%s\n' "$VERDE" "$NEG" "$(fmt_t $(($(date +%s) - GLOBAL_INI)))" "$NC" \
+    "$GRIS" "$HORA_INI" "$(date +%H:%M:%S)" "$NC"
   for a in "${ARCHIVOS_HECHOS[@]}"; do
     printf '  %s%8s%s  %s\n' "$CIAN" "$(fmt_tam "$(kb_de "$a")")" "$NC" "$a"
   done
@@ -1347,8 +1350,18 @@ menu_respaldar() {
   fi
   printf '\n%sSe respaldará:%s %s\n%sDestino:%s %s/%s\n' "$GRIS" "$NC" "$sel" "$GRIS" "$NC" "${LUGAR/#$HOME/~}" "$FECHA"
   pregunta_sn "¿Empezar?" s || { echo "Cancelado."; return; }
-  ( cmd_respaldar "${args[@]}" ) || true
-  if [ -d "$LUGAR/$FECHA" ] && pregunta_sn "¿Abrir la carpeta en Finder?" n; then open "$LUGAR/$FECHA" 2>/dev/null || true; fi
+  # sin `|| …` en el subshell: eso apagaría set -e dentro del respaldo
+  set +e
+  ( set -e; cmd_respaldar "${args[@]}" )
+  MENU_RC=$?
+  set -e
+  MENU_FIN=1 # terminado el respaldo, el programa se cierra
+  if [ -d "$LUGAR/$FECHA" ]; then open "$LUGAR/$FECHA" 2>/dev/null || true; fi
+  if [ "$MENU_RC" -eq 0 ]; then
+    printf '\n%s%s🏁 Respaldo terminado.%s\n' "$VERDE" "$NEG" "$NC"
+  else
+    printf '\n%s%s✖ El respaldo terminó con errores (%s). Revisa los mensajes de arriba.%s\n' "$ROJO" "$NEG" "$(date +%H:%M:%S)" "$NC"
+  fi
   return 0
 }
 
@@ -1445,6 +1458,7 @@ menu_restaurar() {
 
 menu_principal() {
   local seguir=1
+  MENU_FIN=0; MENU_RC=0
   printf '%s%s╭────────────────────────────────╮\n│  💾 respaldo-mac · %s │\n╰────────────────────────────────╯%s\n' "$CIAN" "$NEG" "$FECHA" "$NC"
   while [ "$seguir" -eq 1 ]; do
     menu_unico "¿Qué quieres hacer?" "📦 Respaldar" "♻️  Restaurar" "📁 Ver respaldos existentes" "❓ Ayuda" "👋 Salir"
@@ -1455,6 +1469,7 @@ menu_principal() {
       3) mostrar_ayuda ;;
       *) seguir=0 ;;
     esac
+    if [ "$MENU_FIN" -eq 1 ]; then return "$MENU_RC"; fi
   done
   printf '%sHasta luego.%s\n' "$GRIS" "$NC"
 }

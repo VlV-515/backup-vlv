@@ -33,7 +33,7 @@ Para ver barra de progreso o menú con flechas hay que correr el script en un ps
 
 ## Arquitectura de `respaldo-mac.sh`
 
-Orden del archivo: re-exec → datos de secciones → pantalla/progreso → motor tar + `iniciar_sesion` → ayuda → `cmd_respaldar` → `cmd_restaurar` → menú → `main` (despachador). Cada subcomando llama a `iniciar_sesion` (temporales, log de errores, traps); el menú los invoca en subshell `( cmd_… )` para volver al menú aunque hagan `exit`. Con `set -e`, las funciones cuyo último comando es un `[ … ] && …` deben terminar en `return 0`.
+Orden del archivo: re-exec → datos de secciones → pantalla/progreso → motor tar + `iniciar_sesion` → ayuda → `cmd_respaldar` → `cmd_restaurar` → menú → `main` (despachador). Cada subcomando llama a `iniciar_sesion` (temporales, log de errores, traps); el menú los invoca en subshell `( cmd_… )` para sobrevivir a sus `exit`. Al terminar un respaldo desde el menú se abre la carpeta y el programa se cierra, sin preguntar (así el prompt de la terminal marca la hora de fin); restaurar y ver respaldos vuelven al menú. Con `set -e`, las funciones cuyo último comando es un `[ … ] && …` deben terminar en `return 0`.
 
 Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego uno de dos modos.
 
