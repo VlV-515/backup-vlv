@@ -1078,7 +1078,7 @@ cmd_restaurar() {
         else
           { [ "$src" -nt "$tgt" ] && cp -p "$src" "$tgt"; true; } 2>>"$ERR_LOG" & pid=$!
         fi
-        con_giro "$pid" "Mezclando $disp…"
+        con_giro "$pid" "Mezclando ${disp}…"
         wait "$pid" || rc=$?
       else
         if [ -e "$tgt" ] || [ -L "$tgt" ]; then
@@ -1087,7 +1087,7 @@ cmd_restaurar() {
           ANTES_LIST+=("$ant")
         fi
         ditto "$src" "$tgt" 2>>"$ERR_LOG" & pid=$!
-        con_giro "$pid" "Copiando $disp…"
+        con_giro "$pid" "Copiando ${disp}…"
         wait "$pid" || rc=$?
       fi
       if [ "$rc" -eq 0 ]; then
@@ -1370,7 +1370,7 @@ menu_respaldar() {
 listar_respaldos() { # listar_respaldos <carpeta>: llena RESP_RUTAS (arreglo)
   local f base=$1
   RESP_RUTAS=()
-  for f in "$base"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9]; do
+  for f in "$base"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9] "$base"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9]-[0-9]*; do
     [ -d "$f" ] && RESP_RUTAS+=("$f")
   done
   for f in "$base"/[0-3][0-9][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9].tar.gz; do

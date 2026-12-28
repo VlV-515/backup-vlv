@@ -1,0 +1,249 @@
+//! One archive: tar reads, Rust compresses straight into the destination, and then reads it all back.
+//!
+//! The tar of macOS keeps what other tools lose, such as tags and extended attributes.
+
+use crate::error::{AppError, Result};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const CHUNK: usize = 1 << 20;
+/// Two empty blocks: tar writes them only if it got to the end.
+const END: usize = 1024;
+
+pub struct Job<'a> {
+    /// Folder with symlinks to what is archived.
+    pub stage: &'a Path,
+    /// Paths inside `stage`. Only these symlinks are followed.
+    pub members: &'a [String],
+    pub excluded: &'a [&'a str],
+    pub output: &'a Path,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Packing,
+    Verifying,
+}
+
+#[derive(Debug)]
+pub struct Packed {
+    pub archived: u64,
+    /// What tar could not read.
+    pub complaints: Vec<String>,
+}
+
+/// Deletes the unfinished file, however this ends.
+struct Partial(PathBuf);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn partial_of(output: &Path) -> PathBuf {
+    let mut name = output.as_os_str().to_owned();
+    name.push(".parcial");
+    name.into()
+}
+
+pub fn pack(job: &Job, stop: &AtomicBool, tell: &mut dyn FnMut(Step, u64)) -> Result<Packed> {
+    let path = partial_of(job.output);
+    // Never on top of something: another Mac could be writing there.
+    let file = File::options().write(true).create_new(true).mode(0o600).open(&path).map_err(write_error)?;
+    let partial = Partial(path);
+    let (raw, complaints) = compress(job, file, stop, &mut |bytes| tell(Step::Packing, bytes))?;
+    let archived = verify(&partial.0, raw, stop, &mut |bytes| tell(Step::Verifying, bytes))?;
+    if job.output.exists() {
+        return Err(AppError::new("write", "the file already exists"));
+    }
+    std::fs::rename(&partial.0, job.output).map_err(write_error)?;
+    Ok(Packed { archived, complaints })
+}
+
+fn compress(job: &Job, file: File, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<(u64, Vec<String>)> {
+    let mut tar = Command::new("/usr/bin/tar");
+    tar.args(["-c", "-H", "-f", "-"]);
+    for folder in job.excluded {
+        tar.arg("--exclude").arg(format!("*/{folder}"));
+    }
+    tar.arg("-C").arg(job.stage).arg("--").args(job.members);
+    // An app opened from the Finder has no language, and tar would reject names with accents.
+    tar.env("LC_ALL", "en_US.UTF-8").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = tar.spawn().map_err(|e| AppError::new("tar", e.to_string()))?;
+    let (output, errors) = (child.stdout.take(), child.stderr.take());
+    let (Some(output), Some(errors)) = (output, errors) else { return Err(AppError::new("tar", "no output")) };
+    let child = Mutex::new(child);
+    let ended = AtomicBool::new(false);
+
+    std::thread::scope(|scope| {
+        // tar can wait a long time for a file, such as one that is only in iCloud.
+        scope.spawn(|| {
+            while !ended.load(Ordering::Relaxed) {
+                if stop.load(Ordering::Relaxed) {
+                    let _ = lock(&child).kill();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let complaints = scope.spawn(|| read_complaints(errors));
+        let result = copy(output, file, stop, tell);
+        ended.store(true, Ordering::Relaxed);
+        if result.is_err() {
+            let _ = lock(&child).kill();
+        }
+        let status = lock(&child).wait()?;
+        let mut complaints = complaints.join().unwrap_or_default();
+        let (raw, complete) = result?;
+        if !complete {
+            return Err(AppError::new("tar", complaints.pop().unwrap_or_else(|| status.to_string())));
+        }
+        Ok((raw, complaints))
+    })
+}
+
+fn lock(child: &Mutex<Child>) -> std::sync::MutexGuard<'_, Child> {
+    child.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Returns how much tar sent, and whether it got to the end.
+fn copy(mut from: impl Read, file: File, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<(u64, bool)> {
+    let mut archive = GzEncoder::new(BufWriter::with_capacity(CHUNK, file), Compression::default());
+    let mut chunk = vec![0; CHUNK];
+    let (mut raw, mut empty) = (0u64, 0usize);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(AppError::new("stopped", ""));
+        }
+        let count = match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(AppError::new("tar", error.to_string())),
+        };
+        let part = &chunk[..count];
+        archive.write_all(part).map_err(write_error)?;
+        let zeros = part.iter().rev().take(END).take_while(|byte| **byte == 0).count();
+        empty = if zeros == count { (empty + zeros).min(END) } else { zeros };
+        raw += count as u64;
+        tell(raw);
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Err(AppError::new("stopped", ""));
+    }
+    let file = archive.finish().and_then(|buffer| buffer.into_inner().map_err(|e| e.into_error())).map_err(write_error)?;
+    if let Err(error) = file.sync_all() {
+        // Some servers cannot confirm it. Reading everything back does.
+        let unsupported =
+            [rustix::io::Errno::NOTSUP, rustix::io::Errno::INVAL, rustix::io::Errno::NOTTY, rustix::io::Errno::OPNOTSUPP];
+        if !unsupported.iter().any(|code| error.raw_os_error() == Some(code.raw_os_error())) {
+            return Err(write_error(error));
+        }
+    }
+    Ok((raw, empty >= END))
+}
+
+/// Reads the archive again from the disk, not from memory. The checksum inside was computed with what tar sent.
+fn verify(path: &Path, raw: u64, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<u64> {
+    let broken = |e: std::io::Error| AppError::new("verify", e.to_string());
+    let file = File::open(path).map_err(broken)?;
+    let _ = rustix::fs::fcntl_nocache(&file, true);
+    let archived = file.metadata().map_err(broken)?.len();
+    let mut archive = GzDecoder::new(BufReader::with_capacity(CHUNK, file));
+    let mut chunk = vec![0; CHUNK];
+    let mut count = 0u64;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(AppError::new("stopped", ""));
+        }
+        match archive.read(&mut chunk).map_err(broken)? {
+            0 => break,
+            more => count += more as u64,
+        }
+        tell(count);
+    }
+    if count != raw {
+        return Err(AppError::new("verify", format!("{count} of {raw} bytes")));
+    }
+    Ok(archived)
+}
+
+fn read_complaints(errors: impl Read) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut reader = BufReader::new(errors);
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line).is_ok_and(|count| count > 0) {
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim().trim_start_matches("tar: ");
+        // Sockets only make sense while the program that made them is open.
+        let noise = text.is_empty() || text.starts_with("Error exit delayed") || text.contains("cannot archive socket");
+        if !noise {
+            found.push(text.to_owned());
+        }
+        line.clear();
+    }
+    found
+}
+
+fn write_error(error: std::io::Error) -> AppError {
+    let code = match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "no_space",
+        ErrorKind::FileTooLarge => "too_big",
+        _ => "write",
+    };
+    AppError::new(code, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet(_: u64) {}
+
+    #[test]
+    fn a_damaged_archive_does_not_pass() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.gz");
+        let go = AtomicBool::new(false);
+        let text: Vec<u8> = (0..300_000u32).flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+        let (raw, complete) = copy(&text[..], File::create(&path).unwrap(), &go, &mut quiet).unwrap();
+        assert_eq!((raw, complete), (1_200_000, false));
+        assert!(verify(&path, raw, &go, &mut quiet).is_ok());
+        assert_eq!(verify(&path, raw + 1, &go, &mut quiet).unwrap_err().code, "verify");
+
+        let good = std::fs::read(&path).unwrap();
+        let mut flipped = good.clone();
+        flipped[good.len() / 2] ^= 1;
+        for bad in [&flipped[..], &good[..good.len() - 9], &good[..good.len() / 2], &[]] {
+            std::fs::write(&path, bad).unwrap();
+            assert_eq!(verify(&path, raw, &go, &mut quiet).unwrap_err().code, "verify");
+        }
+    }
+
+    #[test]
+    fn notices_whether_tar_got_to_the_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let go = AtomicBool::new(false);
+        for (zeros, complete) in [(END, true), (END - 1, false)] {
+            let mut text = vec![7; 5000];
+            text.extend(vec![0; zeros]);
+            let file = File::create(folder.path().join("b.gz")).unwrap();
+            // In small pieces, as a pipe can deliver it.
+            struct Slow<'a>(&'a [u8]);
+            impl Read for Slow<'_> {
+                fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+                    self.0.read(&mut into[..300])
+                }
+            }
+            assert_eq!(copy(Slow(&text), file, &go, &mut quiet).unwrap().1, complete);
+        }
+    }
+}

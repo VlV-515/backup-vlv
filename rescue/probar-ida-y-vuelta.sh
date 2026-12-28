@@ -15,7 +15,7 @@ echo z > "$FH/.zshrc"; echo g > "$FH/.gitconfig"; echo '{}' > "$FH/.claude.json"
 echo a > "$FH/Library/Application Support/Claude/a"; echo h > "$FH/Library/Application Support/BraveSoftware/Brave-Browser/Default/History"
 echo cache > "$FH/Library/Application Support/BraveSoftware/Brave-Browser/Default/Cache/c"; echo cf > "$FH/.config/x/y"
 printf '#!/bin/sh\nexit 1\n' > "$BIN/pgrep"; chmod +x "$BIN/pgrep"
-R() { env HOME="$FH" PATH="$BIN:/usr/bin:/bin" "$AQUI/respaldo-mac.sh" "$@"; }
+R() { env LC_ALL="${IDIOMA:-en_US.UTF-8}" HOME="$FH" PATH="$BIN:/usr/bin:/bin" "$AQUI/respaldo-mac.sh" "$@"; }
 
 FALLAS=0
 verifica() { # verifica <etiqueta> <carpeta_restaurada>
