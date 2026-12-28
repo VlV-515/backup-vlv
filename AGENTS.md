@@ -41,7 +41,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 ## Roadmap
 
-Everything that was planned is done. The user decides when it is 1.0.0.
+Everything that was planned is in 1.0.0, the first public version. See `docs/RELEASE.md` to publish another one.
 
 ## Git
 

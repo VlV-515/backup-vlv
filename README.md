@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.4.0-E6B450" alt="Version 0.4.0">
+  <img src="https://img.shields.io/badge/version-1.0.0-E6B450" alt="Version 1.0.0">
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white" alt="macOS 13 or later">
   <img src="https://img.shields.io/badge/Rust-Tauri%202-DEA584?logo=rust&logoColor=white" alt="Built with Rust and Tauri 2">
   <img src="https://img.shields.io/badge/Telemetry-None-2D7FF9" alt="No telemetry">
@@ -85,7 +85,17 @@ Without the app, the archives open with a double click. [`rescue/respaldo-mac.sh
 
 ## Get Backup vlv
 
-There is no download yet. To build it you need the Xcode Command Line Tools, Node.js 22 or later and Rust:
+You need macOS 13 or later. The download is for Macs with Apple silicon; on an Intel Mac, build it.
+
+1. Download the zip of the [latest release](https://github.com/VlV-515/backup-vlv/releases/latest) and open it.
+2. Move `Backup vlv.app` to **Applications** and open it.
+3. It is signed locally and not notarized by Apple, so macOS stops it the first time. Go to **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**.
+
+macOS protects Pictures, Music and other folders. The first time, the app explains how to give it **Full Disk Access**, so that nothing is missing.
+
+### Build it
+
+You need the Xcode Command Line Tools, Node.js 22 or later and Rust:
 
 ```sh
 git clone https://github.com/VlV-515/backup-vlv.git
@@ -95,12 +105,10 @@ npm install
 ditto "dist/Backup vlv.app" "/Applications/Backup vlv.app"
 ```
 
-macOS protects Pictures, Music and other folders. The first time, the app explains how to give it **Full Disk Access**, so that nothing is missing.
-
 ## Privacy and safety
 
 - No account, no telemetry and no network use, except your own NAS.
-- **The archives are not encrypted yet.** They can have keys, sessions and history. Save them only where you trust.
+- **Without a password, the archives are not encrypted.** They can have keys, sessions and history: use a password, or save them only where you trust.
 - The app never deletes your files. It only changes them when you restore, and keeps what was there.
 
 ## Develop

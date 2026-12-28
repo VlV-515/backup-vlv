@@ -53,6 +53,8 @@ not connected), `?tight` (little space), `?brave` (Brave is open), `?claude` (Cl
 `./scripts/package-app.sh` leaves a signed app in `dist/Backup vlv.app`. The version comes
 from `package.json`. Set `CODESIGN_IDENTITY` to sign with a Developer ID.
 
+`./scripts/package-release.sh` also leaves the zip and its checksum for a release. See [RELEASE.md](RELEASE.md).
+
 Without a certificate, macOS sees each build as another app and forgets its permissions. Run
 `./scripts/local-certificate.sh` once to create one in the login keychain, only for this Mac;
 `package-app.sh` uses it from then on. To remove it, delete `Backup vlv local` in Keychain Access.

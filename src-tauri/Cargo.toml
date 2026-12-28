@@ -1,6 +1,6 @@
 [package]
 name = "backup-vlv"
-version = "0.4.0"
+version = "1.0.0"
 description = "Free, open source backups for macOS, when you want them"
 authors = ["VlV"]
 license = "MIT"
