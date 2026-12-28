@@ -137,8 +137,8 @@ export const messages = {
   'percent.backup': ['Backing up {percent} %', 'Respaldando {percent} %'],
   'percent.restore': ['Restoring {percent} %', 'Restaurando {percent} %'],
   'percent.check': ['Checking {percent} %', 'Revisando {percent} %'],
-  elapsed: ['{time} so far', 'Lleva {time}'],
-  remaining: ['{time} left', 'faltan {time}'],
+  elapsed: ['Time elapsed: {time}', 'Tiempo transcurrido: {time}'],
+  remaining: ['time left: {time}', 'tiempo faltante: {time}'],
   cancel: ['Cancel', 'Cancelar'],
   cancelling: ['Cancelling…', 'Cancelando…'],
   'state.waiting': ['Waiting', 'En espera'],
@@ -183,7 +183,7 @@ export const messages = {
   unrestoredMany: ['{count} items could not be restored:', '{count} elementos no se pudieron restaurar:'],
   brewHint: ['To install what Homebrew had, run this in Terminal:', 'Para instalar lo que tenía Homebrew, corre esto en Terminal:'],
   noApp: ['The copy of the app could not be saved in the backup. Your files are fine.', 'No se pudo guardar la copia de la app en el respaldo. Tus archivos están bien.'],
-  times: ['Started {start} · ended {end} · {time}', 'Inició {start} · terminó {end} · {time}'],
+  times: ['Time to complete: {time} · from {start} to {end}', 'Tiempo en completar: {time} · de {start} a {end}'],
   openFolder: ['Open folder', 'Abrir carpeta'],
   back: ['Back', 'Volver'],
   retry: ['Retry what is missing', 'Reintentar lo que falta'],
@@ -333,12 +333,12 @@ export function size(bytes: number): string {
   return `${Math.ceil(bytes / 1e3)} KB`;
 }
 
-/** `6:12`, or `1:06:12` after an hour. */
+/** `6:12 min`, or `1:06:12 h` after an hour. */
 export function duration(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
   const two = (value: number) => String(value).padStart(2, '0');
   const [hours, minutes] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60];
-  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
+  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)} h` : `${minutes}:${two(whole % 60)} min`;
 }
 
 /** The hour of a Unix time, on this Mac. */
