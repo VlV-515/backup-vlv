@@ -6,19 +6,23 @@ mod commands;
 mod destination;
 mod engine;
 mod error;
+mod library;
 mod macos;
 mod measure;
 mod menu;
 mod place;
+mod progress;
+mod putting;
+mod restore;
 mod sections;
 mod settings;
 #[cfg(test)]
 mod tests;
 
-use backup::Tools;
+use backup::{Open, Tools};
 use engine::Engine;
 use place::Place;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent};
@@ -26,15 +30,26 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent};
 const MAIN: &str = "main";
 /// In a fictional home, Brave is open while this file exists.
 const DEMO_BRAVE: &str = "Library/Application Support/BraveSoftware/Brave-Browser/SingletonLock";
+const DEMO_CLAUDE: &str = ".demo-claude";
+
+/// The `.app` that is running, if it is packaged.
+fn own_app() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    program.ancestors().find(|path| path.extension().is_some_and(|extension| extension == "app")).map(Path::to_path_buf)
+}
 
 fn tools(place: &Place) -> Tools {
     if place.fictional {
         // Never what this Mac really has.
         let brew = place.home.join(".demo-brew");
-        return Tools { is_brave_open: |place| place.home.join(DEMO_BRAVE).exists(), brew: brew.is_file().then_some(brew) };
+        let open = |place: &Place| {
+            let has = |file| place.home.join(file).exists();
+            Open { brave: has(DEMO_BRAVE), claude: has(DEMO_CLAUDE), claude_code: false }
+        };
+        return Tools { open, brew: brew.is_file().then_some(brew), app: own_app() };
     }
     let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].map(Path::new).into_iter().find(|path| path.is_file());
-    Tools { is_brave_open: |_| macos::is_brave_open(), brew: brew.map(Path::to_path_buf) }
+    Tools { open: |_| macos::open(), brew: brew.map(Path::to_path_buf), app: own_app() }
 }
 
 fn show(app: &AppHandle) {
@@ -62,6 +77,7 @@ pub fn run() {
         }
     };
     let tools = tools(&place);
+    let home = place.home.clone();
     let engine = Arc::new(Engine::new(place, tools));
 
     let app = tauri::Builder::default()
@@ -73,6 +89,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(engine)
         .setup(|app| {
+            // Only here: a second copy of the app never gets this far.
+            std::thread::spawn(move || restore::clean_old_stages(&home, true));
             let settings = app.state::<Arc<Engine>>().settings();
             menu::set(app.handle(), settings.map_or(settings::Language::English, |settings| settings.preferences.language))?;
             Ok(())
@@ -88,10 +106,17 @@ pub fn run() {
             commands::destination,
             commands::choose_destination,
             commands::connect_destination,
-            commands::is_brave_open,
-            commands::quit_brave,
+            commands::open_programs,
+            commands::quit_program,
             commands::back_up,
             commands::stop,
+            commands::backups,
+            commands::look_elsewhere,
+            commands::read_backup,
+            commands::show_backup,
+            commands::choose_target,
+            commands::existing,
+            commands::restore,
             commands::open_backup,
             commands::quit,
             commands::open_page,

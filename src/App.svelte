@@ -1,11 +1,14 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import Access from './components/Access.svelte';
+  import Backups from './components/Backups.svelte';
   import Broken from './components/Broken.svelte';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
   import Done from './components/Done.svelte';
   import ErrorNotice from './components/ErrorNotice.svelte';
   import LeavingDialog from './components/LeavingDialog.svelte';
   import Ready from './components/Ready.svelte';
+  import Restore from './components/Restore.svelte';
   import Running from './components/Running.svelte';
   import Settings from './components/Settings.svelte';
   import Sidebar from './components/Sidebar.svelte';
@@ -32,12 +35,15 @@
       <main>
         <div class="drag" data-tauri-drag-region></div>
         {#if app.screen === 'settings'}<Settings />
-        {:else if app.running}<Running />
-        {:else if app.report}<Done report={app.report} />
+        {:else if app.screen === 'backups'}<Backups />
+        {:else if app.screen === app.home && app.running}<Running />
+        {:else if app.screen === app.home && app.report}<Done report={app.report} />
+        {:else if app.screen === 'restore'}<Restore />
         {:else}<Ready />{/if}
       </main>
     </div>
   {/if}
+  {#if app.confirming}<ConfirmDialog there={app.confirming} />{/if}
   {#if app.leaving}<LeavingDialog />{/if}
   {#if app.error}<ErrorNotice error={app.error} />{/if}
 {/await}

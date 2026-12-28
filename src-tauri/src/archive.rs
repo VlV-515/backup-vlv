@@ -15,7 +15,7 @@ use std::time::Duration;
 
 const CHUNK: usize = 1 << 20;
 /// Two empty blocks: tar writes them only if it got to the end.
-const END: usize = 1024;
+pub const END: usize = 1024;
 
 pub struct Job<'a> {
     /// Folder with symlinks to what is archived.
@@ -110,8 +110,14 @@ fn compress(job: &Job, file: File, stop: &AtomicBool, tell: &mut dyn FnMut(u64))
     })
 }
 
-fn lock(child: &Mutex<Child>) -> std::sync::MutexGuard<'_, Child> {
+pub fn lock(child: &Mutex<Child>) -> std::sync::MutexGuard<'_, Child> {
     child.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// How many zeros there are at the end, up to `END`, with those of the chunks before.
+pub fn trailing_zeros(chunk: &[u8], before: usize) -> usize {
+    let zeros = chunk.iter().rev().take(END).take_while(|byte| **byte == 0).count();
+    if zeros == chunk.len() { (before + zeros).min(END) } else { zeros }
 }
 
 /// Returns how much tar sent, and whether it got to the end.
@@ -131,8 +137,7 @@ fn copy(mut from: impl Read, file: File, stop: &AtomicBool, tell: &mut dyn FnMut
         };
         let part = &chunk[..count];
         archive.write_all(part).map_err(write_error)?;
-        let zeros = part.iter().rev().take(END).take_while(|byte| **byte == 0).count();
-        empty = if zeros == count { (empty + zeros).min(END) } else { zeros };
+        empty = trailing_zeros(part, empty);
         raw += count as u64;
         tell(raw);
     }
@@ -176,7 +181,7 @@ fn verify(path: &Path, raw: u64, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -
     Ok(archived)
 }
 
-fn read_complaints(errors: impl Read) -> Vec<String> {
+pub fn read_complaints(errors: impl Read) -> Vec<String> {
     let mut found = Vec::new();
     let mut reader = BufReader::new(errors);
     let mut line = Vec::new();

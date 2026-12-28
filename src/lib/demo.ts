@@ -1,6 +1,6 @@
 /** Fictional answers for `npm run dev`. The address changes them: see docs/commands.md. */
 import type { Api } from './api';
-import type { Destination, Measured, Outcome, Progress, Section, Settings, State } from './types';
+import type { Backup, Destination, Measured, Outcome, Progress, Section, Settings, State } from './types';
 
 const sizes: Record<Section, number> = {
   claude: 3.4e9, ssh: 9e3, gpg: 0, desktop: 0.9e9, brave: 1.1e9, pictures: 4.1e9, documents: 3.8e9, music: 0.7e9, sites: 17.2e9, home: 40e6,
@@ -17,7 +17,8 @@ export function demo(): Api {
     welcomed: !has('access'),
   };
   let broken = has('broken');
-  let brave = has('brave');
+  const open = { brave: has('brave'), claude: has('claude'), claudeCode: has('claude') };
+  const blank = { archived: 0, files: 0, reason: null, detail: '', notes: [], noteCount: 0, noBrewfile: false, kept: [] };
   let stopped = false;
   let lastBackup: number | null = has('first') ? null : Date.now() / 1000 - 12 * 86_400;
   const spanish = settings.language === 'es';
@@ -25,8 +26,19 @@ export function demo(): Api {
   let destination: Destination | null = has('first') ? null : has('off') ? { ...nas, connected: false, free: null } : nas;
   let measured = (_: Measured) => {};
   let progress = (_: Progress) => {};
+  let reading = (_: number) => {};
   const wait = (time: number) => new Promise((done) => setTimeout(done, time));
   const sections = (Object.keys(sizes) as Section[]).filter((id) => sizes[id]);
+  const parts = (ids: Section[]) => ids.map((id) => ({ id, bytes: sizes[id] * 0.69 }));
+  const total = (list: Section[]) => list.reduce((sum, id) => sum + sizes[id] * 0.69, 0);
+  const few: Section[] = ['ssh', 'home'];
+  let backups: Backup[] = has('first') || has('empty') ? [] : [
+    { id: 'a', date: '2026-12-15', number: 2, time: Date.now() / 1000 - 12 * 86_400, place: nas.name, bytes: total(few), sections: parts(few) },
+    { id: 'b', date: '2026-12-15', number: null, time: Date.now() / 1000 - 12 * 86_400 - 9000, place: nas.name, bytes: total(sections), sections: parts(sections) },
+    { id: 'c', date: '2026-09-02', number: null, time: Date.now() / 1000 - 116 * 86_400, place: '~/Downloads', bytes: 19.3e9, sections: null },
+  ];
+  if (has('full')) backups = backups.slice(1);
+  if (has('single')) backups = backups.slice(-1);
   const load = async () => {
     if (broken) throw { code: 'settings', detail: 'expected value at line 1 column 1' };
     return { settings: { ...settings }, sections, lastBackup };
@@ -46,19 +58,57 @@ export function demo(): Api {
     destination: async () => destination,
     chooseDestination: async () => (destination = nas),
     connectDestination: async () => void setTimeout(() => (destination = nas), 1500),
-    isBraveOpen: async () => brave,
-    quitBrave: async () => void setTimeout(() => (brave = false), 600),
+    openPrograms: async () => ({ ...open }),
+    quitProgram: async (program) => void setTimeout(() => (open[program] = false), 600),
+    backups: async () => (await wait(200), destination?.connected || has('first') ? backups : []),
+    lookElsewhere: async () => backups,
+    readBackup: async (id) => {
+      stopped = false;
+      for (let part = 0; part < 1; part += 0.04) {
+        if (stopped) throw { code: 'stopped', detail: '' };
+        reading(part);
+        await wait(100);
+      }
+      const read = { ...backups.find((one) => one.id === id)!, sections: sections.map((one) => ({ id: one, bytes: null })) };
+      backups = backups.map((one) => (one.id === id ? read : one));
+      return read;
+    },
+    showBackup: async () => {},
+    chooseTarget: async () => '~/Desktop/restored',
+    existing: async (ids, elsewhere) => (elsewhere ? [] : ids.map((id) => ({ id, paths: id === 'home' ? ['~/.zshrc', '~/.gitconfig', '~/.config'] : [`~/${id === 'ssh' ? '.ssh' : id === 'claude' ? '.claude' : id[0].toUpperCase() + id.slice(1)}`] }))),
+    restore: async (_, ids, mode, elsewhere) => {
+      stopped = false;
+      const started = Date.now() / 1000;
+      const list: Outcome[] = ids.map((id) => ({ ...blank, id, state: 'waiting' }));
+      const full = +(query.get('time') ?? 6000);
+      for (const [index, one] of list.entries()) {
+        if (one.id === 'claude' && open.claude && mode !== 'check') { Object.assign(one, { state: 'skipped', reason: 'claude_open' }); continue; }
+        for (let part = 0; part < 1 && !stopped; part += 0.1) {
+          one.state = mode === 'check' ? 'checking' : 'unpacking';
+          const overall = (index + part) / list.length;
+          progress({ sections: structuredClone(list), part, overall, elapsed: overall * 300, remaining: 300 - overall * 300, rate: 88e6 });
+          await wait(full / list.length / 10);
+        }
+        if (stopped) one.state = 'cancelled';
+        else if (has('failure') && index === 1) Object.assign(one, { state: 'failed', reason: 'damaged' });
+        else if (mode === 'check') Object.assign(one, { state: 'good', files: 1240 });
+        else Object.assign(one, { state: 'restored', archived: 1, kept: elsewhere || mode === 'merge' ? [] : [`~/${one.id}.antes-20261227-101500`] });
+      }
+      const done = list.some((one) => one.state === 'restored' || one.state === 'good');
+      return { sections: list, folder: done ? (mode === 'check' ? nas.name : elsewhere ? '~/Desktop/restored' : '~') : null, started, ended: started + 300, bytes: 0, archived: 0, noApp: false, brewfile: mode !== 'check' && ids.includes('home') };
+    },
     stop: async () => void (stopped = true),
     openBackup: async () => {},
     openPage: async () => {},
     quit: async () => location.reload(),
     onMeasured: async (run) => (measured = run),
     onProgress: async (run) => (progress = run),
+    onReading: async (run) => (reading = run),
     onGo: async (run) => addEventListener('demo-go', (event) => run((event as CustomEvent).detail)),
     backUp: async (ids) => {
       stopped = false;
       const started = Date.now() / 1000;
-      const list: Outcome[] = sections.filter((id) => ids.includes(id)).map((id) => ({ id, state: 'waiting', archived: 0, reason: null, detail: '', notes: [], noteCount: 0, noBrewfile: false }));
+      const list: Outcome[] = sections.filter((id) => ids.includes(id)).map((id) => ({ ...blank, id, state: 'waiting' }));
       const total = list.reduce((sum, one) => sum + sizes[one.id], 0);
       const full = +(query.get('time') ?? 12_000);
       let done = 0;
@@ -67,7 +117,7 @@ export function demo(): Api {
       for (const one of list) {
         if (stopped) { end(one, 'cancelled'); continue; }
         if (gone) { end(one, 'failed', 'disconnected'); continue; }
-        if (one.id === 'brave' && brave) { end(one, 'skipped', 'brave_open'); continue; }
+        if (one.id === 'brave' && open.brave) { end(one, 'skipped', 'brave_open'); continue; }
         if (has('denied') && one.id === 'desktop') { end(one, 'failed', 'denied'); continue; }
         const steps = Math.max(2, Math.round((sizes[one.id] / total) * full / 100));
         for (let step = 0; step <= steps && !stopped; step++) {
@@ -88,7 +138,7 @@ export function demo(): Api {
       if (saved.length && !list.some((one) => one.state === 'failed' || one.state === 'cancelled')) lastBackup = Date.now() / 1000;
       return {
         sections: list, folder: saved.length ? `${nas.name} › 27DIC2026` : null, started, ended: started + 952 * (done / total),
-        bytes: saved.reduce((sum, one) => sum + sizes[one.id], 0), archived: saved.reduce((sum, one) => sum + one.archived, 0),
+        bytes: saved.reduce((sum, one) => sum + sizes[one.id], 0), archived: saved.reduce((sum, one) => sum + one.archived, 0), noApp: has('notes'), brewfile: false,
       };
     },
   };

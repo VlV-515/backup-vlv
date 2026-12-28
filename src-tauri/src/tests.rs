@@ -1,8 +1,10 @@
 //! Whole backups over fictional homes, checked with the tools of macOS and with the rescue script.
 
-use crate::backup::{Report, State, Tools};
+use crate::backup::{APP_NAME, Open, Tools};
 use crate::engine::Engine;
 use crate::place::Place;
+use crate::progress::{Progress, Report, State};
+use crate::restore::Mode;
 use crate::sections::{Id, SECTIONS};
 use crate::settings::Preferences;
 use std::fs;
@@ -31,7 +33,7 @@ fn mode(path: &Path, mode: u32) {
 }
 
 fn closed() -> Tools {
-    Tools { is_brave_open: |_| false, brew: None }
+    Tools { open: |_| Open::default(), brew: None, app: None }
 }
 
 impl Mac {
@@ -105,13 +107,18 @@ fn the_rescue_script_restores_what_the_app_saves() {
     assert!(states(&report).iter().all(|state| *state == State::Verified), "{report:?}");
     assert!(steps.is_sorted() && steps.last() == Some(&1.0), "{steps:?}");
     let folder = report.path.unwrap();
-    assert_eq!(names(&folder).len(), report.sections.len() + 1);
+    assert_eq!(names(&folder).len(), report.sections.len());
     assert!(engine.settings().unwrap().last_backup.is_some());
 
-    // With the copy inside the backup, as on a new Mac.
     let restored = mac.nas.join("restored");
     let mut script = Command::new("/bin/bash");
-    script.arg(folder.join("respaldo-mac.sh")).arg("restaurar").arg(&folder).arg("--destino").arg(&restored).arg("--si");
+    script
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../rescue/respaldo-mac.sh"))
+        .arg("restaurar")
+        .arg(&folder)
+        .arg("--destino")
+        .arg(&restored)
+        .arg("--si");
     let output = script.env("HOME", &mac.home).env("LC_ALL", "en_US.UTF-8").output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     let items = [".claude", ".claude.json", ".ssh", "Desktop", "Sites", ".zshrc", ".config"];
@@ -139,7 +146,7 @@ fn never_replaces_an_earlier_backup() {
     assert_eq!(back_up(&engine, &[Id::Desktop]).path.unwrap(), first);
     let second = back_up(&engine, &[Id::Ssh, Id::Sites]).path.unwrap();
     assert_eq!(second.display().to_string(), format!("{}-2", first.display()));
-    assert_eq!((names(&first).len(), names(&second).len()), (3, 3));
+    assert_eq!((names(&first).len(), names(&second).len()), (2, 2));
 }
 
 #[test]
@@ -182,7 +189,8 @@ fn says_what_it_could_not_read_and_saves_the_rest() {
 #[test]
 fn skips_brave_while_it_is_open() {
     let mac = Mac::new();
-    let report = back_up(&mac.engine_with(Tools { is_brave_open: |_| true, brew: None }), &[Id::Brave, Id::Ssh]);
+    let report =
+        back_up(&mac.engine_with(Tools { open: |_| Open { brave: true, ..Open::default() }, ..closed() }), &[Id::Brave, Id::Ssh]);
     assert_eq!(states(&report), [State::Verified, State::Skipped]);
 }
 
@@ -190,14 +198,14 @@ fn skips_brave_while_it_is_open() {
 fn cancelling_leaves_nothing_half_written() {
     let mac = Mac::new();
     let engine = mac.engine();
-    let cancel = &mut |progress: &crate::backup::Progress| {
+    let cancel = &mut |progress: &Progress| {
         if progress.sections[1].state == State::Packing {
             engine.stop();
         }
     };
     let report = engine.back_up(&[Id::Ssh, Id::Pictures, Id::Sites], cancel).unwrap();
     assert_eq!(states(&report), [State::Verified, State::Cancelled, State::Cancelled]);
-    assert_eq!(names(&report.path.unwrap()).len(), 2);
+    assert_eq!(names(&report.path.unwrap()).len(), 1);
     assert!(!engine.is_running() && engine.settings().unwrap().last_backup.is_none());
 
     // The folder of the day keeps what it had.
@@ -211,7 +219,7 @@ fn stops_when_the_destination_leaves() {
     let mac = Mac::new();
     let engine = mac.engine();
     let away = mac.nas.with_file_name("away");
-    let leave = &mut |progress: &crate::backup::Progress| {
+    let leave = &mut |progress: &Progress| {
         if progress.sections[1].state == State::Verifying && !away.exists() {
             fs::rename(&mac.nas, &away).unwrap();
         }
@@ -248,7 +256,7 @@ fn a_full_disk_stops_the_backup() {
 
     chosen.unwrap();
     assert_eq!(reasons(&report.unwrap()), [None, Some("no_space"), Some("no_space")]);
-    assert_eq!(left.map(|names| names.len()), Some(2));
+    assert_eq!(left.map(|names| names.len()), Some(1));
 }
 
 #[test]
@@ -285,4 +293,261 @@ fn settings_survive_and_the_destination_is_safe() {
     let broken = Engine::new(Place::fictional(&mac.home).unwrap(), closed());
     assert_eq!(broken.snapshot().err().unwrap().code, "settings");
     assert!(broken.reset_settings().is_ok());
+}
+
+fn same(one: &Path, other: &Path) -> bool {
+    Command::new("/usr/bin/diff").arg("-r").arg(one).arg(other).status().unwrap().success()
+}
+
+/// The newest backup.
+fn newest(engine: &Engine) -> String {
+    engine.backups().unwrap()[0].id.clone()
+}
+
+fn restore(engine: &Engine, ids: &[Id], mode: Mode, elsewhere: bool) -> Report {
+    engine.restore(&newest(engine), ids, mode, elsewhere, &mut |_| {}).unwrap()
+}
+
+fn no_stages(folder: &Path) -> bool {
+    names(folder).iter().all(|name| !name.starts_with(".backup-vlv-"))
+}
+
+#[test]
+fn restores_everything_on_a_new_mac() {
+    let mac = Mac::new();
+    let note = mac.home.join("Desktop/nota.txt");
+    assert!(Command::new("/usr/bin/xattr").args(["-w", "dev.vlv.test", "blue"]).arg(note).status().unwrap().success());
+    back_up(&mac.engine(), &all());
+
+    let new = mac.nas.with_file_name("new home");
+    fs::create_dir(&new).unwrap();
+    let engine = Engine::new(Place::fictional(&new).unwrap(), closed());
+    assert!(engine.backups().unwrap().is_empty());
+    assert_eq!(engine.look_in(&new).unwrap_err().code, "no_backups");
+    assert_eq!(engine.look_in(&mac.nas).unwrap().len(), 1);
+    let mut steps = Vec::new();
+    let report = engine.restore(&newest(&engine), &all(), Mode::Replace, false, &mut |one| steps.push(one.overall)).unwrap();
+    assert!(states(&report).iter().all(|state| *state == State::Restored), "{report:?}");
+    assert!(steps.is_sorted() && steps.last() == Some(&1.0), "{steps:?}");
+    assert!(report.sections.iter().all(|one| one.kept.is_empty()));
+    for item in [".claude", ".claude.json", ".ssh", "Desktop", "Sites", ".zshrc", ".config", "Library/Application Support/Claude"]
+    {
+        assert!(same(&mac.home.join(item), &new.join(item)), "{item}");
+    }
+    let photo = "Pictures/2026/Playa ñandú 🌊.jpg";
+    assert!(fs::read(new.join(photo)).unwrap() == fs::read(mac.home.join(photo)).unwrap());
+    assert_eq!(names(&new.join(BRAVE).join("Default")), ["History", "Service Worker"]);
+    assert_eq!(fs::read_link(new.join("Sites/outside")).unwrap(), Path::new("/usr/share/dict"));
+    let tag = Command::new("/usr/bin/xattr").args(["-p", "dev.vlv.test"]).arg(new.join("Desktop/nota.txt")).output();
+    assert_eq!(tag.unwrap().stdout, b"blue\n");
+    assert!(no_stages(&new));
+}
+
+#[test]
+fn replacing_keeps_what_was_there_and_fixes_the_keys() {
+    let mac = Mac::new();
+    mode(&mac.home.join(".ssh/id_ed25519"), 0o644);
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Ssh, Id::Sites, Id::Desktop]);
+    put(mac.home.join("Sites/app/index.html"), "newer");
+    put(mac.home.join("Desktop/nota.txt"), "newer");
+    let there = engine.existing(&[Id::Ssh, Id::Sites, Id::Gpg], false).unwrap();
+    assert_eq!(there.iter().map(|one| one.paths.clone()).collect::<Vec<_>>(), [["~/.ssh"], ["~/Sites"]]);
+
+    let report = restore(&engine, &[Id::Ssh, Id::Sites], Mode::Replace, false);
+    assert_eq!(states(&report), [State::Restored, State::Restored]);
+    assert_eq!(fs::read(mac.home.join("Sites/app/index.html")).unwrap(), b"<p>hola");
+    let kept = report.sections[1].kept[0].replace('~', mac.home.to_str().unwrap());
+    assert_eq!(fs::read(Path::new(&kept).join("app/index.html")).unwrap(), b"newer");
+    // Not chosen, not touched.
+    assert_eq!(fs::read(mac.home.join("Desktop/nota.txt")).unwrap(), b"newer");
+    assert_eq!(fs::metadata(mac.home.join(".ssh/id_ed25519")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(no_stages(&mac.home));
+}
+
+#[test]
+fn merging_keeps_what_is_newer() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Sites]);
+    put(mac.home.join("Sites/app/index.html"), "newer");
+    put(mac.home.join("Sites/mine"), "mine");
+    fs::remove_file(mac.home.join("Sites/app/link")).unwrap();
+    let report = restore(&engine, &[Id::Sites], Mode::Merge, false);
+    assert_eq!(states(&report), [State::Restored]);
+    assert_eq!(fs::read(mac.home.join("Sites/app/index.html")).unwrap(), b"newer");
+    assert!(mac.home.join("Sites/mine").exists() && mac.home.join("Sites/app/link").is_symlink());
+}
+
+#[test]
+fn checking_and_another_folder_do_not_touch_the_home() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Ssh, Id::Sites]);
+    put(mac.home.join("Sites/app/index.html"), "newer");
+    let before = names(&mac.home);
+    let report = restore(&engine, &[Id::Ssh, Id::Sites], Mode::Check, false);
+    assert_eq!(states(&report), [State::Good, State::Good]);
+    assert_eq!(report.sections[0].files, 1);
+
+    let id = newest(&engine);
+    assert_eq!(engine.restore(&id, &[Id::Ssh], Mode::Replace, true, &mut |_| {}).unwrap_err().code, "no_target");
+    let other = mac.nas.with_file_name("other");
+    fs::create_dir(&other).unwrap();
+    engine.choose_target(&other).unwrap();
+    assert_eq!(states(&restore(&engine, &[Id::Sites], Mode::Replace, true)), [State::Restored]);
+    assert_eq!(fs::read(other.join("Sites/app/index.html")).unwrap(), b"<p>hola");
+    assert_eq!((names(&mac.home), names(&other)), (before, vec!["Sites".to_owned()]));
+    assert_eq!(fs::read(mac.home.join("Sites/app/index.html")).unwrap(), b"newer");
+}
+
+#[test]
+fn a_damaged_backup_changes_nothing() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    let folder = back_up(&engine, &[Id::Pictures, Id::Desktop]).path.unwrap();
+    let archive = folder.join(names(&folder).into_iter().find(|name| name.starts_with("Pictures")).unwrap());
+    let good = fs::read(&archive).unwrap();
+    let mut flipped = good.clone();
+    // The checksum, at the very end: everything was unpacked by then.
+    flipped[good.len() - 6] ^= 1;
+    for bad in [&flipped[..], &good[..good.len() / 2], &good[..good.len() - 9]] {
+        fs::write(&archive, bad).unwrap();
+        for mode in [Mode::Check, Mode::Merge, Mode::Replace] {
+            let report = restore(&engine, &[Id::Pictures, Id::Desktop], mode, false);
+            // The other one is fine.
+            assert_eq!(reasons(&report), [None, Some("damaged")], "{mode:?}");
+        }
+    }
+    assert!(names(&mac.home).iter().all(|name| !name.starts_with("Pictures.")) && no_stages(&mac.home));
+}
+
+#[test]
+fn cancelling_a_restoration_leaves_everything_in_its_place() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Ssh, Id::Pictures, Id::Sites]);
+    let cancel = &mut |progress: &Progress| {
+        if progress.sections[1].state == State::Unpacking {
+            engine.stop();
+        }
+    };
+    let report = engine.restore(&newest(&engine), &[Id::Ssh, Id::Pictures, Id::Sites], Mode::Replace, false, cancel).unwrap();
+    assert_eq!(states(&report), [State::Restored, State::Cancelled, State::Cancelled]);
+    assert!(names(&mac.home).iter().all(|name| !name.starts_with("Pictures.") && !name.starts_with("Sites.")));
+    assert!(no_stages(&mac.home) && !engine.is_running());
+}
+
+#[test]
+fn open_programs_and_the_backup_itself_are_not_replaced() {
+    let mac = Mac::new();
+    let engine = mac.engine_with(Tools { open: |_| Open { brave: false, claude: false, claude_code: true }, ..closed() });
+    back_up(&engine, &[Id::Claude, Id::Ssh]);
+    let report = restore(&engine, &[Id::Claude, Id::Ssh], Mode::Replace, false);
+    assert_eq!(reasons(&report), [None, Some("claude_open")]);
+    // To look at it, nothing has to be closed.
+    assert!(restore(&engine, &[Id::Claude], Mode::Check, false).is_whole());
+
+    let backup = names(&mac.nas)[0].clone();
+    back_up(&engine, &[Id::Documents, Id::Desktop]);
+    fs::rename(&mac.nas, mac.home.join("Desktop/old")).unwrap();
+    engine.look_in(&mac.home.join("Desktop/old").join(backup)).unwrap();
+    assert_eq!(reasons(&restore(&engine, &[Id::Desktop], Mode::Replace, false)), [Some("holds_backup")]);
+    assert!(mac.home.join("Desktop/old").exists());
+}
+
+#[test]
+fn restores_what_the_script_saved_in_one_file() {
+    let mac = Mac::new();
+    let mut script = Command::new("/bin/bash");
+    script
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../rescue/respaldo-mac.sh"))
+        .args(["respaldar", "--full"])
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    fs::create_dir(mac.home.join("Downloads")).unwrap();
+    let output = script.env("HOME", &mac.home).env("LC_ALL", "en_US.UTF-8").output().unwrap();
+    let made = names(&mac.home.join("Downloads"));
+    assert!(made.iter().any(|name| name.ends_with(".tar.gz")), "{made:?} {}", String::from_utf8_lossy(&output.stdout));
+
+    let new = mac.nas.with_file_name("new home");
+    fs::create_dir_all(new.join("Downloads")).unwrap();
+    let archive = made.iter().find(|name| name.ends_with(".tar.gz")).unwrap();
+    fs::copy(mac.home.join("Downloads").join(archive), new.join("Downloads").join(archive)).unwrap();
+    // The same, unpacked.
+    let loose = mac.nas.with_file_name("loose");
+    fs::create_dir(&loose).unwrap();
+    let unpack = Command::new("/usr/bin/tar").arg("-xzf").arg(new.join("Downloads").join(archive)).arg("-C").arg(&loose).status();
+    assert!(unpack.unwrap().success());
+
+    let engine = Engine::new(Place::fictional(&new).unwrap(), closed());
+    let found = engine.backups().unwrap();
+    assert_eq!((found.len(), found[0].sections.is_none()), (1, true));
+    assert_eq!(engine.restore(&found[0].id, &[Id::Ssh], Mode::Replace, false, &mut |_| {}).unwrap_err().code, "unread");
+    let read = engine.read_backup(&found[0].id, &mut |_| {}).unwrap().sections.unwrap();
+    assert!([Id::Claude, Id::Ssh, Id::Sites, Id::Home].iter().all(|id| read.iter().any(|part| part.id == *id)), "{read:?}");
+    let check = |report: Report, items: &[&str]| {
+        assert!(states(&report).iter().all(|state| *state == State::Restored), "{report:?}");
+        for item in items {
+            assert!(same(&mac.home.join(item), &new.join(item)), "{item}");
+        }
+    };
+    let ids = [Id::Ssh, Id::Claude, Id::Home];
+    check(restore(&engine, &ids, Mode::Replace, false), &[".ssh", ".claude", ".claude.json", ".zshrc", ".config"]);
+    // Only what was chosen.
+    assert!(!new.join("Sites").exists() && !new.join("Pictures").exists());
+
+    let loose_id = engine.look_in(&loose).unwrap().into_iter().find(|one| one.bytes == 0).unwrap();
+    assert!(loose_id.sections.is_some());
+    check(
+        engine.restore(&loose_id.id, &[Id::Sites, Id::Claude], Mode::Replace, false, &mut |_| {}).unwrap(),
+        &["Sites", ".claude"],
+    );
+    assert!(no_stages(&new));
+}
+
+#[test]
+fn a_full_disk_stops_the_restoration() {
+    let mac = Mac::new();
+    // It takes little compressed, and a lot unpacked.
+    put(mac.home.join("Music/song.wav"), vec![0; 60_000_000]);
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Music, Id::Ssh]);
+    let folder = tempfile::tempdir().unwrap();
+    let (image, mount) = (folder.path().join("small.dmg"), folder.path().join("mount"));
+    let (image, at) = (image.to_str().unwrap(), mount.to_str().unwrap());
+    let run = |args: &[&str]| Command::new("/usr/bin/hdiutil").args(args).output().unwrap().status.success();
+    assert!(run(&["create", "-size", "20m", "-fs", "HFS+", "-volname", "Small", image]));
+    assert!(run(&["attach", image, "-nobrowse", "-mountpoint", at]));
+    let chosen = engine.choose_target(&mount);
+    let report = engine.restore(&newest(&engine), &[Id::Music, Id::Ssh], Mode::Replace, true, &mut |_| {});
+    let left = names(&mount);
+    assert!(run(&["detach", at, "-force"]));
+    chosen.unwrap();
+    assert_eq!(reasons(&report.unwrap()), [None, Some("no_space")]);
+    assert!(
+        left.contains(&".ssh".into()) && !left.iter().any(|name| name == "Music" || name.starts_with(".backup-vlv-")),
+        "{left:?}"
+    );
+}
+
+#[test]
+fn a_copy_of_the_app_goes_in_the_backup() {
+    let mac = Mac::new();
+    let app = mac.nas.with_file_name("Backup vlv.app");
+    put(app.join("Contents/MacOS/backup-vlv"), "#!/bin/sh");
+    mode(&app.join("Contents/MacOS/backup-vlv"), 0o755);
+    let engine = mac.engine_with(Tools { app: Some(app.clone()), ..closed() });
+    let report = back_up(&engine, &[Id::Ssh]);
+    let folder = report.path.unwrap();
+    assert!(!report.no_app && names(&folder).contains(&APP_NAME.into()));
+    let out = mac.nas.with_file_name("out");
+    assert!(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(folder.join(APP_NAME)).arg(&out).status().unwrap().success());
+    let program = out.join("Backup vlv.app/Contents/MacOS/backup-vlv");
+    assert_eq!(fs::metadata(program).unwrap().permissions().mode() & 0o777, 0o755);
+
+    // It is said if it could not be saved, and the backup is still good.
+    let engine = mac.engine_with(Tools { app: Some(mac.home.join("gone.app")), ..closed() });
+    let report = back_up(&engine, &[Id::Ssh]);
+    assert!(report.no_app && report.is_whole());
+    assert_eq!(names(&report.path.unwrap()).len(), 1);
 }

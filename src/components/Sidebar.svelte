@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { HardDriveUpload, Settings2 } from '@lucide/svelte';
-  import { app } from '../lib/app.svelte';
+  import { Archive, HardDriveUpload, RotateCcw, Settings2 } from '@lucide/svelte';
+  import { app, type Screen } from '../lib/app.svelte';
   import { t } from '../lib/i18n.svelte';
 
-  const icons = { backup: HardDriveUpload, settings: Settings2 };
+  const icons = { backup: HardDriveUpload, restore: RotateCcw, backups: Archive, settings: Settings2 };
 </script>
 
-{#snippet option(screen: 'backup' | 'settings')}
+{#snippet option(screen: Screen)}
   {const Icon = $derived(icons[screen])}
-  <button aria-current={app.screen === screen ? 'page' : undefined} onclick={() => (app.screen = screen)}>
+  <button aria-current={app.screen === screen ? 'page' : undefined} onclick={() => app.go(screen)}>
     <Icon size={18} /><span class="grow">{t(`nav.${screen}`)}</span>
-    {#if screen === 'backup' && app.progress && app.running}<span class="small muted number">{Math.floor(app.progress.overall * 100)} %</span>{/if}
+    {#if screen === app.home && app.progress && app.running}<span class="small muted number">{Math.floor(app.progress.overall * 100)} %</span>{/if}
   </button>
 {/snippet}
 
@@ -18,6 +18,8 @@
   <div class="top" data-tauri-drag-region></div>
   <nav>
     {@render option('backup')}
+    {@render option('restore')}
+    {@render option('backups')}
     <div class="low">{@render option('settings')}</div>
   </nav>
 </aside>
@@ -25,7 +27,7 @@
 <style>
   aside { width: 206px; flex: none; display: flex; flex-direction: column; padding: 0 12px 14px; background: var(--panel); border-right: 1px solid var(--line); }
   .top { height: 56px; margin: 0 -12px; flex: none; }
-  nav { flex: 1; display: flex; flex-direction: column; }
+  nav { flex: 1; display: flex; flex-direction: column; gap: 2px; }
   .low { margin-top: auto; }
   button { display: flex; align-items: center; gap: 11px; width: 100%; height: 38px; padding: 0 11px; text-align: left; font-weight: 550; }
   button :global(svg) { color: var(--muted); }

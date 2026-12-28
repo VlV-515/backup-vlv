@@ -3,100 +3,39 @@
 use crate::archive::{self, Job, Step};
 use crate::destination::Destination;
 use crate::error::{AppError, Result};
+use crate::library::MONTHS;
 use crate::measure::Size;
 use crate::place::Place;
+use crate::progress::{Progress, Report, Run, State, now};
 use crate::sections::{Id, Section};
 use serde::Serialize;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Restores a backup without the app. A copy goes in every backup.
-const RESCUE: &[u8] = include_bytes!("../../rescue/respaldo-mac.sh");
-const RESCUE_NAME: &str = "respaldo-mac.sh";
+/// The copy of this app that goes in every backup.
+pub const APP_NAME: &str = "Backup vlv.app.zip";
 /// Of the work of a section, how much is reading and compressing. The rest is checking it.
 const PACKING: f64 = 0.8;
-const MOST_NOTES: usize = 200;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Waiting,
-    Packing,
-    Verifying,
-    Verified,
-    /// Verified, but something in it could not be read.
-    Warned,
-    Skipped,
-    Failed,
-    Cancelled,
-}
-
-impl State {
-    fn is_saved(self) -> bool {
-        matches!(self, Self::Verified | Self::Warned)
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
+/// Programs that change what is backed up or restored.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Outcome {
-    pub id: Id,
-    pub state: State,
-    /// Size of the archive.
-    pub archived: u64,
-    /// Why it was skipped or failed. The interface translates it.
-    pub reason: Option<&'static str>,
-    pub detail: String,
-    /// What could not be read. Only the first ones; `note_count` has them all.
-    pub notes: Vec<String>,
-    pub note_count: usize,
-    /// Homebrew could not list what it has.
-    pub no_brewfile: bool,
+pub struct Open {
+    pub brave: bool,
+    pub claude: bool,
+    /// The one of the terminal.
+    pub claude_code: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Progress<'a> {
-    pub sections: &'a [Outcome],
-    /// Of the section that is running, and of everything. From 0 to 1.
-    pub part: f64,
-    pub overall: f64,
-    /// Seconds.
-    pub elapsed: u64,
-    pub remaining: Option<u64>,
-    /// Bytes per second.
-    pub rate: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Report {
-    pub sections: Vec<Outcome>,
-    /// The folder of this backup, to show it. `None` if nothing was saved.
-    pub folder: Option<String>,
-    /// Unix times.
-    pub started: u64,
-    pub ended: u64,
-    pub bytes: u64,
-    pub archived: u64,
-    #[serde(skip)]
-    pub path: Option<PathBuf>,
-}
-
-impl Report {
-    /// Nothing failed and nobody cancelled it.
-    pub fn is_whole(&self) -> bool {
-        self.path.is_some() && self.sections.iter().all(|one| one.state.is_saved() || one.state == State::Skipped)
-    }
-}
-
-/// What the backup needs from this Mac. The tests change it.
+/// What the app needs from this Mac. The tests change it.
 #[derive(Clone)]
 pub struct Tools {
-    pub is_brave_open: fn(&Place) -> bool,
+    pub open: fn(&Place) -> Open,
     pub brew: Option<PathBuf>,
+    /// This app. `None` in development, where it is not packaged.
+    pub app: Option<PathBuf>,
 }
 
 pub struct Plan<'a> {
@@ -110,7 +49,6 @@ pub struct Plan<'a> {
 
 /// Today, as the rescue script writes it.
 pub fn stamp() -> Result<String> {
-    const MONTHS: [&str; 12] = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"];
     let output = Command::new("/bin/date").arg("+%d %m %Y").env("LC_ALL", "C").output()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut parts = text.split_whitespace();
@@ -120,10 +58,6 @@ pub fn stamp() -> Result<String> {
         Some(format!("{day}{month}{year}"))
     };
     read().ok_or_else(|| AppError::new("io", "no date"))
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs())
 }
 
 /// The folder of the day, or another one if a section is already there. Nothing is ever replaced.
@@ -143,60 +77,11 @@ fn folder_for(root: &Path, stamp: &str, sections: &[(&Section, Size)]) -> PathBu
     folder
 }
 
-struct Run<'a> {
-    outcomes: Vec<Outcome>,
-    weights: Vec<u64>,
-    start: Instant,
-    last: Option<Instant>,
-    /// Bytes that tar sent, and how long that took.
-    packed: u64,
-    packing: Duration,
-    tell: &'a mut dyn FnMut(&Progress),
-}
-
-impl Run<'_> {
-    /// Few times per second, unless something changed.
-    fn report(&mut self, current: usize, part: f64, changed: bool) {
-        if !changed && self.last.is_some_and(|last| last.elapsed() < Duration::from_millis(150)) {
-            return;
-        }
-        self.last = Some(Instant::now());
-        let total: u64 = self.weights.iter().sum();
-        let before: u64 = self.weights[..current].iter().sum();
-        let overall = ((before as f64 + self.weights[current] as f64 * part) / total as f64).min(1.0);
-        let elapsed = self.start.elapsed().as_secs_f64();
-        // At first it would be a guess.
-        let remaining = (elapsed > 3.0 && overall > 0.01).then(|| (elapsed * (1.0 - overall) / overall).ceil() as u64);
-        let seconds = self.packing.as_secs_f64();
-        let rate = (seconds > 1.0).then(|| (self.packed as f64 / seconds) as u64);
-        (self.tell)(&Progress { sections: &self.outcomes, part, overall, elapsed: elapsed as u64, remaining, rate });
-    }
-}
-
 pub fn run(plan: &Plan, stop: &AtomicBool, tell: &mut dyn FnMut(&Progress)) -> Result<Report> {
     let started = now();
     let folder = folder_for(&plan.destination.path, &plan.stamp, &plan.sections);
     std::fs::create_dir_all(&folder).map_err(|e| AppError::new("write", e.to_string()))?;
-    let waiting = |(section, _): &(&Section, Size)| Outcome {
-        id: section.id,
-        state: State::Waiting,
-        archived: 0,
-        reason: None,
-        detail: String::new(),
-        notes: Vec::new(),
-        note_count: 0,
-        no_brewfile: false,
-    };
-    let mut run = Run {
-        outcomes: plan.sections.iter().map(waiting).collect(),
-        // Even an empty section takes a moment.
-        weights: plan.sections.iter().map(|(_, size)| size.weight.max(1 << 16)).collect(),
-        start: Instant::now(),
-        last: None,
-        packed: 0,
-        packing: Duration::ZERO,
-        tell,
-    };
+    let mut run = Run::new(plan.sections.iter().map(|(section, size)| (section.id, size.weight)), tell);
     // Why the rest cannot continue either.
     let mut ending: Option<&'static str> = None;
     for index in 0..plan.sections.len() {
@@ -229,19 +114,23 @@ pub fn run(plan: &Plan, stop: &AtomicBool, tell: &mut dyn FnMut(&Progress)) -> R
         run.report(index, 1.0, true);
     }
 
-    let saved = run.outcomes.iter().any(|one| one.state.is_saved());
+    let saved = run.outcomes.iter().any(|one| one.state.is_done());
     if !saved {
         // It only works if it is empty: it can have archives of an earlier backup.
         let _ = std::fs::remove_dir(&folder);
     }
+    // If the disk left, the sections already say so.
+    let no_app = saved && ending.is_none() && plan.tools.app.as_ref().is_some_and(|app| !leave_app(app, &folder));
     let sizes = plan.sections.iter().map(|(_, size)| size.bytes);
     Ok(Report {
         archived: run.outcomes.iter().map(|one| one.archived).sum(),
-        bytes: run.outcomes.iter().zip(sizes).filter(|(one, _)| one.state.is_saved()).map(|(_, bytes)| bytes).sum(),
+        bytes: run.outcomes.iter().zip(sizes).filter(|(one, _)| one.state.is_done()).map(|(_, bytes)| bytes).sum(),
         folder: saved.then(|| plan.place.show(&folder)),
         path: saved.then_some(folder),
         started,
         ended: now(),
+        no_app,
+        brewfile: false,
         sections: run.outcomes,
     })
 }
@@ -250,7 +139,7 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
     let (section, size) = &plan.sections[index];
     let home = &plan.place.home;
     // Its databases change while it is open, and the copy could be useless.
-    if section.id == Id::Brave && (plan.tools.is_brave_open)(plan.place) {
+    if section.id == Id::Brave && (plan.tools.open)(plan.place).brave {
         return Err(AppError::new("brave_open", ""));
     }
     let here: Vec<_> = section.items.iter().filter(|(from, _)| home.join(from).exists()).collect();
@@ -297,17 +186,17 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
 
     let output = folder.join(format!("{top}.tar.gz"));
     let job = Job { stage: &stage, members: &members, excluded: section.excluded, output: &output };
-    let (packed_before, packing_before, begun) = (run.packed, run.packing, Instant::now());
+    let (packed_before, packing_before, begun) = (run.moved, run.moving, Instant::now());
     let packed = archive::pack(&job, stop, &mut |step, bytes| match step {
         Step::Packing => {
-            run.packed = packed_before + bytes;
-            run.packing = packing_before + begun.elapsed();
+            run.moved = packed_before + bytes;
+            run.moving = packing_before + begun.elapsed();
             run.report(index, PACKING * (bytes as f64 / size.weight.max(1) as f64).min(1.0), false);
         }
         Step::Verifying => {
             let changed = run.outcomes[index].state != State::Verifying;
             run.outcomes[index].state = State::Verifying;
-            let raw = (run.packed - packed_before).max(1);
+            let raw = (run.moved - packed_before).max(1);
             run.report(index, PACKING + (1.0 - PACKING) * (bytes as f64 / raw as f64).min(1.0), changed);
         }
     })?;
@@ -315,11 +204,9 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
     let outcome = &mut run.outcomes[index];
     outcome.archived = packed.archived;
     let notes = notes(plan.place, size, packed.complaints);
-    outcome.note_count = notes.len();
-    outcome.notes = notes.into_iter().take(MOST_NOTES).collect();
+    outcome.note(notes);
     let clean = outcome.note_count == 0 && !outcome.no_brewfile;
     outcome.state = if clean { State::Verified } else { State::Warned };
-    leave_rescue(folder);
     Ok(())
 }
 
@@ -343,11 +230,24 @@ fn notes(place: &Place, size: &Size, complaints: Vec<String>) -> Vec<String> {
     size.unreadable.iter().map(|path| place.show(path)).chain(others).collect()
 }
 
-fn leave_rescue(folder: &Path) {
-    let path = folder.join(RESCUE_NAME);
-    if !path.exists() && std::fs::write(&path, RESCUE).is_ok() {
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+/// So that the backup can be restored on a Mac that does not have the app. It is a zip because a NAS can lose
+/// the permissions and symlinks of an app. Returns whether it is there.
+fn leave_app(app: &Path, folder: &Path) -> bool {
+    let path = folder.join(APP_NAME);
+    if path.exists() {
+        return true;
     }
+    let partial = archive::partial_of(&path);
+    let quiet = |command: &mut Command| {
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+    };
+    let good = quiet(Command::new("/usr/bin/ditto").args(["-c", "-k", "--sequesterRsrc", "--keepParent"]).arg(app).arg(&partial))
+        && quiet(Command::new("/usr/bin/unzip").arg("-tqq").arg(&partial))
+        && std::fs::rename(&partial, &path).is_ok();
+    if !good {
+        let _ = std::fs::remove_file(&partial);
+    }
+    good
 }
 
 /// Writes what Homebrew has installed. It never updates anything.

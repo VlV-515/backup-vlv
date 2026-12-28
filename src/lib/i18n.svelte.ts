@@ -1,6 +1,8 @@
 /** Interface texts: `key: [English, Spanish]`. */
 export const messages = {
   'nav.backup': ['Back up', 'Respaldar'],
+  'nav.restore': ['Restore', 'Restaurar'],
+  'nav.backups': ['My backups', 'Mis respaldos'],
   'nav.settings': ['Settings', 'Ajustes'],
 
   'section.claude': ['Claude', 'Claude'],
@@ -36,8 +38,6 @@ export const messages = {
   backUp: ['Back up', 'Respaldar'],
 
   chooseTitle: ['Choose where to save', 'Elige dónde guardar'],
-  chooseText: ['Your NAS, an external disk or a folder', 'Tu NAS, un disco externo o una carpeta'],
-  choose: ['Choose', 'Elegir'],
   change: ['Change', 'Cambiar'],
   connected: ['connected', 'conectado'],
   free: ['{size} free', '{size} libres'],
@@ -52,8 +52,48 @@ export const messages = {
   needsAccess: ['macOS does not let me read it', 'macOS no me deja leerla'],
   allow: ['Allow', 'Permitir'],
 
+  claudeOpen: ['Open: it will be skipped', 'Abierto: se omitirá'],
+  claudeCodeOpen: ['Open in a terminal: it will be skipped', 'Abierto en una terminal: se omitirá'],
+  quitClaude: ['Quit Claude', 'Cerrar Claude'],
+
+  restore: ['Restore', 'Restaurar'],
+  onlyCheck: ['Only check', 'Solo revisar'],
+  onlyCheckTitle: ['Reads the backup and changes nothing', 'Lee el respaldo sin cambiar nada'],
+  existingTitle: ['What is there now', 'Lo que ya tienes'],
+  'mode.replace': ['Replace', 'Reemplazar'],
+  'mode.merge': ['Merge', 'Mezclar'],
+  'modeText.replace': ['It is set aside with another name. Nothing is deleted.', 'Se aparta con otro nombre. No se borra nada.'],
+  'modeText.merge': ['Adds what is missing and updates what is older.', 'Agrega lo que falta y actualiza lo más viejo.'],
+  whereTitle: ['Where', 'Dónde'],
+  whereHome: ['In its place on this Mac', 'En su lugar en este Mac'],
+  thisMac: ['This Mac', 'Este Mac'],
+  anotherFolder: ['Another folder…', 'Otra carpeta…'],
+  oneFileTitle: ['This backup is a single file', 'Este respaldo es un solo archivo'],
+  oneFileText: ['It has to be read whole to know what it has. It can take a few minutes.', 'Hay que leerlo completo para saber qué trae. Puede tardar unos minutos.'],
+  readIt: ['Read it', 'Leerlo'],
+  readingIt: ['Reading… {percent} %', 'Leyendo… {percent} %'],
+
+  backupsOne: ['1 backup', '1 respaldo'],
+  backupsMany: ['{count} backups', '{count} respaldos'],
+  lookElsewhere: ['Look in another folder', 'Buscar en otra carpeta'],
+  looking: ['Looking for backups…', 'Buscando respaldos…'],
+  noBackups: ['No backups here', 'Aquí no hay respaldos'],
+  noBackupsText: ['Choose the folder of your NAS or disk that has them.', 'Elige la carpeta de tu NAS o disco donde están.'],
+  destinationOff: ['{name} is not connected, so its backups are missing.', '{name} no está conectado, así que faltan sus respaldos.'],
+  numbered: ['{date} · no. {number}', '{date} · n.º {number}'],
+  singleFile: ['a single file', 'un solo archivo'],
+  show: ['Show', 'Mostrar'],
+
+  confirmOne: ['Restore 1 section?', '¿Restaurar 1 sección?'],
+  confirmMany: ['Restore {count} sections?', '¿Restaurar {count} secciones?'],
+  confirmNew: ['Nothing there yet: only new files are added.', 'Ahí no hay nada todavía: solo se agregan archivos.'],
+  confirmReplace: ['This is already there. It stays next to the restored one, with “.antes-” and the date in its name:', 'Esto ya existe. Se queda junto a lo restaurado, con «.antes-» y la fecha en su nombre:'],
+  confirmMerge: ['This is already there. Newer files stay; the older ones that are updated are set aside with “.antes-”:', 'Esto ya existe. Lo más nuevo se queda; lo viejo que se actualice se aparta con «.antes-»:'],
+
   preparing: ['Preparing…', 'Preparando…'],
-  backingUp: ['Backing up {percent} %', 'Respaldando {percent} %'],
+  'percent.backup': ['Backing up {percent} %', 'Respaldando {percent} %'],
+  'percent.restore': ['Restoring {percent} %', 'Restaurando {percent} %'],
+  'percent.check': ['Checking {percent} %', 'Revisando {percent} %'],
   elapsed: ['{time} so far', 'Lleva {time}'],
   remaining: ['{time} left', 'faltan {time}'],
   cancel: ['Cancel', 'Cancelar'],
@@ -64,14 +104,42 @@ export const messages = {
   'state.verified': ['Verified · {size}', 'Verificado · {size}'],
   'state.warned': ['With notes · {size}', 'Con avisos · {size}'],
   'state.skipped': ['Skipped', 'Omitido'],
-  'state.failed': ['Not saved', 'No se guardó'],
+  'state.unpacking': ['{percent} % · unpacking', '{percent} % · descomprimiendo'],
+  'state.restored': ['Restored', 'Restaurado'],
+  'state.checking': ['{percent} % · checking', '{percent} % · revisando'],
+  withNotes: ['With notes', 'Con avisos'],
+  goodOne: ['Good · 1 file', 'En buen estado · 1 archivo'],
+  goodMany: ['Good · {count} files', 'En buen estado · {count} archivos'],
+  'failed.backup': ['Not saved', 'No se guardó'],
+  'failed.restore': ['Not restored', 'No se restauró'],
+  'failed.check': ['Not good', 'Con fallas'],
   'state.cancelled': ['Cancelled', 'Cancelado'],
 
-  'done.whole': ['Backup complete', 'Respaldo completo'],
-  'done.notes': ['Backup complete, with notes', 'Respaldo completo, con avisos'],
-  'done.partial': ['Some sections were not saved', 'Faltaron secciones'],
-  'done.cancelled': ['Backup cancelled', 'Respaldo cancelado'],
-  'done.nothing': ['Nothing was saved', 'No se guardó nada'],
+  'done.backup.whole': ['Backup complete', 'Respaldo completo'],
+  'done.backup.notes': ['Backup complete, with notes', 'Respaldo completo, con avisos'],
+  'done.backup.partial': ['Some sections were not saved', 'Faltaron secciones'],
+  'done.backup.cancelled': ['Backup cancelled', 'Respaldo cancelado'],
+  'done.backup.nothing': ['Nothing was saved', 'No se guardó nada'],
+  'done.restore.whole': ['Everything is restored', 'Todo restaurado'],
+  'done.restore.notes': ['Restored, with notes', 'Restaurado, con avisos'],
+  'done.restore.partial': ['Some sections are missing', 'Faltaron secciones'],
+  'done.restore.cancelled': ['Restoration cancelled', 'Restauración cancelada'],
+  'done.restore.nothing': ['Nothing was restored', 'No se restauró nada'],
+  'done.check.whole': ['The backup is good', 'El respaldo está bien'],
+  'done.check.notes': ['The backup is good, with notes', 'El respaldo está bien, con avisos'],
+  'done.check.partial': ['Some sections are not good', 'Hay secciones con fallas'],
+  'done.check.cancelled': ['Check cancelled', 'Revisión cancelada'],
+  'done.check.nothing': ['Nothing could be read', 'No se pudo leer nada'],
+  restoredOne: ['1 section restored', '1 sección restaurada'],
+  restoredMany: ['{count} sections restored', '{count} secciones restauradas'],
+  checkedOne: ['1 section read whole. Nothing changed on this Mac.', '1 sección leída completa. Nada cambió en este Mac.'],
+  checkedMany: ['{count} sections read whole. Nothing changed on this Mac.', '{count} secciones leídas completas. Nada cambió en este Mac.'],
+  keptTitle: ['What was there before is here. Delete it when you no longer need it:', 'Lo que había antes está aquí. Bórralo cuando ya no lo necesites:'],
+  setAside: ['previous one kept', 'se guardó lo anterior'],
+  unrestoredOne: ['1 item could not be restored:', '1 elemento no se pudo restaurar:'],
+  unrestoredMany: ['{count} items could not be restored:', '{count} elementos no se pudieron restaurar:'],
+  brewHint: ['To install what Homebrew had, run this in Terminal:', 'Para instalar lo que tenía Homebrew, corre esto en Terminal:'],
+  noApp: ['The copy of the app could not be saved in the backup. Your files are fine.', 'No se pudo guardar la copia de la app en el respaldo. Tus archivos están bien.'],
   times: ['Started {start} · ended {end} · {time}', 'Inició {start} · terminó {end} · {time}'],
   openFolder: ['Open folder', 'Abrir carpeta'],
   back: ['Back', 'Volver'],
@@ -84,10 +152,16 @@ export const messages = {
   more: ['and {count} more', 'y {count} más'],
   noBrewfile: ['Homebrew did not answer, so its list is missing.', 'Homebrew no respondió, así que falta su lista.'],
 
-  leavingTitle: ['A backup is running', 'Hay un respaldo en curso'],
-  leavingText: ['If you quit now, it is cancelled. The files already verified stay in the backup.', 'Si sales ahora, se cancela. Los archivos ya verificados se quedan en el respaldo.'],
+  'leaving.backup.title': ['A backup is running', 'Hay un respaldo en curso'],
+  'leaving.backup.text': ['If you quit now, it is cancelled. The files already verified stay in the backup.', 'Si sales ahora, se cancela. Los archivos ya verificados se quedan en el respaldo.'],
   keepGoing: ['Keep backing up', 'Seguir respaldando'],
   leave: ['Cancel and quit', 'Cancelar y salir'],
+
+  'leaving.restore.title': ['A restoration is running', 'Hay una restauración en curso'],
+  'leaving.restore.text': ['If you quit now, it is cancelled. The sections already restored stay, and the current one stays as it was.', 'Si sales ahora, se cancela. Lo ya restaurado se queda y la sección en curso queda como estaba.'],
+  'leaving.check.title': ['The backup is being read', 'Se está leyendo el respaldo'],
+  'leaving.check.text': ['If you quit now, it is cancelled. Nothing changes.', 'Si sales ahora, se cancela. Nada cambia.'],
+  keepOpen: ['Stay here', 'Quedarme aquí'],
 
   accessTitle: ['Let me read your folders', 'Déjame leer tus carpetas'],
   accessText: ['macOS protects Pictures, Music and other folders. Without Full Disk Access, the backup could be missing files.', 'macOS protege Imágenes, Música y otras carpetas. Sin Acceso total al disco, al respaldo le podrían faltar archivos.'],
@@ -127,7 +201,7 @@ export const messages = {
   days: ['{count} days ago', 'hace {count} días'],
   months: ['{count} months ago', 'hace {count} meses'],
 
-  'error.busy': ['A backup is already running', 'Ya hay un respaldo en curso'],
+  'error.busy': ['Something is already running', 'Ya hay algo en curso'],
   'error.no_destination': ['Choose where to save first', 'Primero elige dónde guardar'],
   'error.disconnected': ['The destination is not connected', 'El destino no está conectado'],
   'error.nothing': ['Select at least one section', 'Marca al menos una sección'],
@@ -143,6 +217,13 @@ export const messages = {
   'error.tar': ['macOS could not pack it', 'macOS no pudo empaquetarla'],
   'error.brave_open': ['Brave was open', 'Brave estaba abierto'],
   'error.missing': ['It is no longer there', 'Ya no está'],
+  'error.claude_open': ['Claude was open', 'Claude estaba abierto'],
+  'error.damaged': ['The file of the backup is damaged', 'El archivo del respaldo está dañado'],
+  'error.holds_backup': ['The backup is inside that folder. Move it somewhere else, or merge', 'El respaldo está dentro de esa carpeta. Muévelo a otro lugar o usa Mezclar'],
+  'error.no_backups': ['There are no backups in that folder', 'En esa carpeta no hay respaldos'],
+  'error.gone': ['That backup is no longer there', 'Ese respaldo ya no está'],
+  'error.no_target': ['Choose the folder again', 'Elige de nuevo la carpeta'],
+  'error.unread': ['The backup has to be read first', 'Primero hay que leer el respaldo'],
   'error.other': ['Something went wrong', 'Algo salió mal'],
 } satisfies Record<string, [string, string]>;
 
@@ -185,6 +266,10 @@ export function duration(seconds: number): string {
 /** The hour of a Unix time, on this Mac. */
 export const clock = (time: number) =>
   new Intl.DateTimeFormat(language.current === 'es' ? 'es-MX' : 'en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(time * 1000));
+
+/** `2026-12-27` in words. */
+export const day = (date: string) =>
+  new Intl.DateTimeFormat(language.current === 'es' ? 'es-MX' : 'en-US', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${date}T12:00`));
 
 /** Days of the calendar: what happened last night was yesterday. */
 export function ago(time: number, now = Date.now() / 1000): string {

@@ -1,6 +1,10 @@
 /** The same shapes as in Rust. */
 export type Section = 'claude' | 'ssh' | 'gpg' | 'desktop' | 'brave' | 'pictures' | 'documents' | 'music' | 'sites' | 'home';
-export type State = 'waiting' | 'packing' | 'verifying' | 'verified' | 'warned' | 'skipped' | 'failed' | 'cancelled';
+export type State = 'waiting' | 'packing' | 'verifying' | 'verified' | 'unpacking' | 'restored' | 'checking' | 'good' | 'warned' | 'skipped' | 'failed' | 'cancelled';
+/** What is running, or just ended. */
+export type Job = 'backup' | 'restore' | 'check';
+export type Mode = 'replace' | 'merge' | 'check';
+export type Program = 'brave' | 'claude';
 export type Page = 'project' | 'sourceforge' | 'author' | 'license' | 'disk_access';
 
 export interface Settings {
@@ -38,11 +42,15 @@ export interface Outcome {
   id: Section;
   state: State;
   archived: number;
+  /** Only if it was checked. */
+  files: number;
   reason: string | null;
   detail: string;
   notes: string[];
   noteCount: number;
   noBrewfile: boolean;
+  /** Where the restoration left what was there before. */
+  kept: string[];
 }
 
 export interface Progress {
@@ -61,6 +69,37 @@ export interface Report {
   ended: number;
   bytes: number;
   archived: number;
+  /** The copy of the app is missing in the backup. */
+  noApp: boolean;
+  /** The restoration brought the list of Homebrew. */
+  brewfile: boolean;
+}
+
+export interface Open {
+  brave: boolean;
+  claude: boolean;
+  /** The one of the terminal. */
+  claudeCode: boolean;
+}
+
+export interface Backup {
+  id: string;
+  /** `2026-12-27` */
+  date: string;
+  /** Which one of that day, from 2. */
+  number: number | null;
+  time: number;
+  place: string;
+  /** 0 if it is an unpacked folder. */
+  bytes: number;
+  /** `null` if it has to be read to know. */
+  sections: { id: Section; bytes: number | null }[] | null;
+}
+
+/** What is already where a section goes. */
+export interface Existing {
+  id: Section;
+  paths: string[];
 }
 
 export interface AppError {

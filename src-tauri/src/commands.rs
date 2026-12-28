@@ -1,15 +1,19 @@
 //! What the interface can ask for. Each command validates and calls the engine.
 
-use crate::backup::Report;
+use crate::backup::Open;
 use crate::destination::DestinationView;
 use crate::engine::{Engine, Snapshot};
 use crate::error::{AppError, Result};
-use crate::macos;
+use crate::library::BackupView;
+use crate::macos::{self, Program};
 use crate::menu;
+use crate::progress::Report;
+use crate::restore::{Existing, Mode};
 use crate::sections::Id;
 use crate::settings::Preferences;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -58,9 +62,64 @@ pub fn destination(engine: Shared) -> Result<Option<DestinationView>> {
 /// Asks for a folder. `None` if the user closed the dialog.
 #[tauri::command(async)]
 pub fn choose_destination(app: AppHandle, engine: Shared) -> Result<Option<DestinationView>> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
-    let folder = folder.into_path().map_err(|e| AppError::new("io", e.to_string()))?;
+    let Some(folder) = pick(&app)? else { return Ok(None) };
     engine.choose_destination(&folder)
+}
+
+fn pick(app: &AppHandle) -> Result<Option<PathBuf>> {
+    let folder = app.dialog().file().blocking_pick_folder();
+    folder.map(|folder| folder.into_path().map_err(|e| AppError::new("io", e.to_string()))).transpose()
+}
+
+#[tauri::command(async)]
+pub fn backups(engine: Shared) -> Result<Vec<BackupView>> {
+    engine.backups()
+}
+
+/// Asks for a folder with backups. `None` if the user closed the dialog.
+#[tauri::command(async)]
+pub fn look_elsewhere(app: AppHandle, engine: Shared) -> Result<Option<Vec<BackupView>>> {
+    pick(&app)?.map(|folder| engine.look_in(&folder)).transpose()
+}
+
+/// How much was read arrives as `reading` events.
+#[tauri::command(async)]
+pub fn read_backup(app: AppHandle, engine: Shared, id: String) -> Result<BackupView> {
+    let mut last = Instant::now();
+    engine.read_backup(&id, &mut |part| {
+        if last.elapsed() > Duration::from_millis(150) {
+            last = Instant::now();
+            let _ = app.emit("reading", part);
+        }
+    })
+}
+
+#[tauri::command(async)]
+pub fn show_backup(app: AppHandle, engine: Shared, id: String) -> Result<()> {
+    let path = engine.path_of(&id)?;
+    let opener = app.opener();
+    let shown =
+        if path.is_dir() { opener.open_path(path.to_string_lossy(), None::<&str>) } else { opener.reveal_item_in_dir(path) };
+    shown.map_err(|e| AppError::new("io", e.to_string()))
+}
+
+/// Asks where to restore. `None` if the user closed the dialog.
+#[tauri::command(async)]
+pub fn choose_target(app: AppHandle, engine: Shared) -> Result<Option<String>> {
+    pick(&app)?.map(|folder| engine.choose_target(&folder)).transpose()
+}
+
+/// What is already where these sections go.
+#[tauri::command(async)]
+pub fn existing(engine: Shared, ids: Vec<Id>, elsewhere: bool) -> Result<Vec<Existing>> {
+    engine.existing(&ids, elsewhere)
+}
+
+#[tauri::command(async)]
+pub fn restore(app: AppHandle, engine: Shared, id: String, ids: Vec<Id>, mode: Mode, elsewhere: bool) -> Result<Report> {
+    engine.restore(&id, &ids, mode, elsewhere, &mut |progress| {
+        let _ = app.emit("progress", progress);
+    })
 }
 
 /// macOS asks for the password of the NAS if it does not have it.
@@ -71,16 +130,20 @@ pub fn connect_destination(app: AppHandle, engine: Shared) -> Result<()> {
 }
 
 #[tauri::command(async)]
-pub fn is_brave_open(engine: Shared) -> bool {
-    engine.is_brave_open()
+pub fn open_programs(engine: Shared) -> Open {
+    engine.open()
 }
 
 #[tauri::command(async)]
-pub fn quit_brave(engine: Shared) {
+pub fn quit_program(engine: Shared, program: Program) {
     if engine.place.fictional {
-        let _ = std::fs::remove_file(engine.place.home.join(crate::DEMO_BRAVE));
+        let file = match program {
+            Program::Brave => crate::DEMO_BRAVE,
+            Program::Claude => crate::DEMO_CLAUDE,
+        };
+        let _ = std::fs::remove_file(engine.place.home.join(file));
     } else {
-        macos::quit_brave();
+        macos::quit(program);
     }
 }
 

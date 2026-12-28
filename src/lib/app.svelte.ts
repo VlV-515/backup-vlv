@@ -2,7 +2,9 @@
 import { api } from './api';
 import { coded, language } from './i18n.svelte';
 import { ending } from './report';
-import type { AppError, Destination, Measured, Page, Progress, Report, Section, Settings, Snapshot } from './types';
+import type { AppError, Backup, Destination, Existing, Job, Measured, Mode, Open, Page, Program, Progress, Report, Section, Settings, Snapshot } from './types';
+
+export type Screen = 'backup' | 'restore' | 'backups' | 'settings';
 
 class App {
   settings = $state<Settings | null>(null);
@@ -13,11 +15,13 @@ class App {
   destination = $state<Destination | null | undefined>();
   connecting = $state(false);
   access = $state(true);
-  braveOpen = $state(false);
+  open = $state<Open>({ brave: false, claude: false, claudeCode: false });
   broken = $state(false);
 
-  screen = $state<'backup' | 'settings'>('backup');
+  screen = $state<Screen>('backup');
   tab = $state<'general' | 'about'>('general');
+  /** What is running, or what `report` is about. */
+  job = $state<Job>('backup');
   running = $state(false);
   cancelling = $state(false);
   leaving = $state(false);
@@ -25,19 +29,39 @@ class App {
   report = $state<Report | null>(null);
   error = $state<{ text: string; detail: string } | null>(null);
 
+  /** `undefined` until they are known. */
+  backups = $state<Backup[] | undefined>();
+  private pickedId = $state<string | null>(null);
+  /** The newest one, unless the user picks another. */
+  picked = $derived(this.backups?.find((one) => one.id === this.pickedId) ?? this.backups?.[0] ?? null);
+  private wantedIds = $state<Section[]>([]);
+  wanted = $derived((this.picked?.sections ?? []).map((one) => one.id).filter((id) => this.wantedIds.includes(id)));
+  mode = $state<'replace' | 'merge'>('replace');
+  /** Another folder where to restore. */
+  target = $state<string | null>(null);
+  elsewhere = $state(false);
+  /** How much was read of a backup to know what it has. */
+  reading = $state<number | null>(null);
+  /** What the user has to confirm before restoring. */
+  confirming = $state<Existing[] | null>(null);
+
+  /** The screen of what is running or just ended. */
+  home = $derived<Screen>(this.job === 'backup' ? 'backup' : 'restore');
+  idle = $derived(!this.running && this.reading === null);
   chosen = $derived(this.sections.filter((id) => !this.settings?.unchecked.includes(id)));
   bytes = $derived(this.chosen.reduce((sum, id) => sum + (this.sizes[id]?.bytes ?? 0), 0));
   measuring = $derived(this.sections.some((id) => !this.sizes[id]));
   /** Compressed it takes less, but nobody knows how much before trying. */
   tight = $derived(this.destination?.free != null && this.destination.free < this.bytes);
-  ready = $derived(!!this.destination?.connected && this.chosen.length > 0);
+  ready = $derived(!!this.destination?.connected && this.idle && this.chosen.length > 0);
   welcoming = $derived(!!this.settings && !this.settings.welcomed && !this.access);
 
   start = async () => {
     await api.onMeasured((one) => (this.sizes[one.id] = one));
     await api.onProgress((progress) => (this.progress = progress));
+    await api.onReading((part) => (this.reading = this.reading === null ? null : part));
     await api.onGo((to) => {
-      if (to === 'leaving') this.leaving = this.running;
+      if (to === 'leaving') this.leaving = !this.idle;
       else [this.screen, this.tab] = ['settings', to === 'about' ? 'about' : 'general'];
     });
     this.access = await api.hasFullAccess();
@@ -77,11 +101,13 @@ class App {
 
   /** What can change while the user is in another app. */
   refresh = async () => {
-    if (this.broken || this.welcoming || this.running) return;
-    const [destination, brave, access] = await Promise.all([api.destination(), api.isBraveOpen(), api.hasFullAccess()]);
+    if (this.broken || this.welcoming || !this.idle) return;
+    const [destination, open, access] = await Promise.all([api.destination(), api.openPrograms(), api.hasFullAccess()]);
     if (access && !this.access) void this.attempt(api.measure);
-    [this.destination, this.braveOpen, this.access] = [destination, brave, access];
+    const arrived = destination?.connected && !this.destination?.connected;
+    [this.destination, this.open, this.access] = [destination, open, access];
     if (destination?.connected) this.connecting = false;
+    if (arrived && this.backups) void this.findBackups();
   };
 
   /** Looks again until it is true, for what macOS does on its own. */
@@ -123,18 +149,85 @@ class App {
     await this.until(() => !!this.destination?.connected, 40);
     this.connecting = false;
   };
-  quitBrave = async () => {
-    await this.attempt(api.quitBrave);
-    await this.until(() => !this.braveOpen, 15);
+  quitProgram = async (program: Program) => {
+    await this.attempt(() => api.quitProgram(program));
+    await this.until(() => !this.open[program], 15);
   };
 
-  backUp = async (ids: Section[] = this.chosen) => {
-    if (this.running) return;
-    [this.running, this.cancelling, this.progress, this.report] = [true, false, null, null];
-    const report = await this.attempt(() => api.backUp($state.snapshot(ids) as Section[]));
+  go = (screen: Screen) => {
+    this.screen = screen;
+    if (screen === 'restore' || screen === 'backups') void this.findBackups();
+  };
+  private findBackups = async () => {
+    if (!this.idle) return;
+    this.backups = (await this.attempt(api.backups)) ?? this.backups ?? [];
+  };
+  lookElsewhere = async () => {
+    const found = await this.attempt(api.lookElsewhere);
+    if (found) this.backups = found;
+  };
+  showBackup = (id: string) => this.attempt(() => api.showBackup(id));
+  /** Goes to restore this one. */
+  pick = (id: string) => {
+    if (this.pickedId !== id) this.wantedIds = [];
+    this.pickedId = id;
+    if (!this.running && this.job !== 'backup') this.report = null;
+    this.screen = 'restore';
+  };
+  readBackup = async () => {
+    const id = this.picked?.id;
+    if (!id || !this.idle) return;
+    [this.reading, this.cancelling] = [0, false];
+    try {
+      const read = await api.readBackup(id);
+      this.backups = this.backups?.map((one) => (one.id === id ? read : one));
+    } catch (error) {
+      if ((error as AppError).code !== 'stopped') await this.attempt(() => Promise.reject(error));
+    }
+    [this.reading, this.leaving] = [null, false];
+  };
+  toggleWanted = (id: Section) => (this.wantedIds = this.wanted.includes(id) ? this.wanted.filter((one) => one !== id) : [...this.wanted, id]);
+  toggleAllWanted = () => {
+    const all = (this.picked?.sections ?? []).map((one) => one.id);
+    this.wantedIds = this.wanted.length === all.length ? [] : all;
+  };
+  /** Another folder is always asked again, so that it can change. */
+  setElsewhere = async (elsewhere: boolean) => {
+    if (elsewhere) {
+      const target = await this.attempt(api.chooseTarget);
+      if (!target) return;
+      this.target = target;
+    }
+    this.elsewhere = elsewhere;
+  };
+  /** Shows what is going to happen before anything changes. */
+  askRestore = async () => {
+    const there = await this.attempt(() => api.existing($state.snapshot(this.wanted), this.elsewhere));
+    if (there) this.confirming = there;
+  };
+  restore = async (mode: Mode = this.mode, ids: Section[] = this.wanted) => {
+    const id = this.picked?.id;
+    this.confirming = null;
+    if (!id) return;
+    const report = await this.run(mode === 'check' ? 'check' : 'restore', () => api.restore(id, $state.snapshot(ids) as Section[], mode, this.elsewhere));
+    if (report?.folder && mode !== 'check' && this.elsewhere && ending(report) !== 'cancelled' && this.settings?.openWhenDone) void this.attempt(api.openBackup);
+    void this.refresh();
+  };
+
+  private async run(job: Job, start: () => Promise<Report>) {
+    if (!this.idle) return;
+    [this.job, this.running, this.cancelling, this.progress, this.report] = [job, true, false, null, null];
+    const report = await this.attempt(start);
     [this.running, this.leaving] = [false, false];
+    if (report) this.report = report;
+    return report;
+  }
+
+  /** Again, only this. */
+  retry = (ids: Section[]) => (this.job === 'backup' ? this.backUp(ids) : this.restore(this.job === 'check' ? 'check' : this.mode, ids));
+  backUp = async (ids: Section[] = this.chosen) => {
+    const report = await this.run('backup', () => api.backUp($state.snapshot(ids) as Section[]));
     if (report) {
-      this.report = report;
       if (report.folder && ending(report) !== 'cancelled' && this.settings?.openWhenDone) void this.attempt(api.openBackup);
       const saved = await this.attempt(api.load);
       if (saved) this.take(saved);
@@ -149,6 +242,7 @@ class App {
   close = () => {
     this.report = null;
     void this.look();
+    if (this.job !== 'backup') void this.findBackups();
   };
 
   quit = () => api.quit();

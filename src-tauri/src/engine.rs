@@ -1,11 +1,14 @@
 //! The state of the app. Decides what can run and with what; the interface only sends ids.
 
-use crate::backup::{self, Plan, Progress, Report, Tools};
+use crate::backup::{self, Open, Plan, Tools};
 use crate::destination::{self, DestinationView};
 use crate::error::{AppError, Result};
+use crate::library::{self, BackupView, Catalog, Found, Kind, Part};
 use crate::macos::Awake;
 use crate::measure::{Size, measure};
 use crate::place::Place;
+use crate::progress::{Progress, Report};
+use crate::restore::{self, Existing, Mode};
 use crate::sections::{Id, SECTIONS, Section};
 use crate::settings::{self, Preferences, Settings};
 use serde::Serialize;
@@ -23,6 +26,13 @@ pub struct Engine {
     busy: AtomicBool,
     stop: AtomicBool,
     last: Mutex<Option<PathBuf>>,
+    /// Folders where the user looked for backups, and those that were found.
+    looked: Mutex<Vec<PathBuf>>,
+    found: Mutex<Vec<Found>>,
+    /// What is in the backups with only one archive. Reading them takes long.
+    catalogs: Mutex<HashMap<String, Catalog>>,
+    /// Where to restore, if not in the home folder.
+    target: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +75,10 @@ impl Engine {
             busy: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             last: Mutex::default(),
+            looked: Mutex::default(),
+            found: Mutex::default(),
+            catalogs: Mutex::default(),
+            target: Mutex::default(),
         }
     }
 
@@ -121,8 +135,8 @@ impl Engine {
         Ok(self.settings()?.destination.and_then(|destination| destination.address))
     }
 
-    pub fn is_brave_open(&self) -> bool {
-        (self.tools.is_brave_open)(&self.place)
+    pub fn open(&self) -> Open {
+        (self.tools.open)(&self.place)
     }
 
     /// Measures every section at the same time, and tells each one as soon as it is ready.
@@ -158,12 +172,17 @@ impl Engine {
         }
     }
 
-    pub fn back_up(&self, ids: &[Id], tell: &mut dyn FnMut(&Progress)) -> Result<Report> {
+    /// Only one thing at a time.
+    fn begin(&self) -> Result<Busy<'_>> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(AppError::new("busy", ""));
         }
-        let _busy = Busy(&self.busy);
         self.stop.store(false, Ordering::SeqCst);
+        Ok(Busy(&self.busy))
+    }
+
+    pub fn back_up(&self, ids: &[Id], tell: &mut dyn FnMut(&Progress)) -> Result<Report> {
+        let _busy = self.begin()?;
         let destination = self.settings()?.destination.ok_or_else(|| AppError::new("no_destination", ""))?;
         if !destination.is_connected() {
             return Err(AppError::new("disconnected", ""));
@@ -188,8 +207,128 @@ impl Engine {
         Ok(report)
     }
 
-    /// Folder of the last backup of this session.
+    fn view(&self, one: &Found) -> BackupView {
+        let sections = match &one.kind {
+            Kind::Sections(archives) => {
+                Some(archives.iter().map(|(id, _, bytes)| Part { id: *id, bytes: Some(*bytes) }).collect())
+            }
+            _ => lock(&self.catalogs).get(&one.id).map(parts),
+        };
+        BackupView {
+            id: one.id.clone(),
+            date: one.date.clone(),
+            number: one.number,
+            time: one.time,
+            place: self.place.show(one.path.parent().unwrap_or(&one.path)),
+            bytes: one.bytes,
+            sections,
+        }
+    }
+
+    /// The backups in the destination, in Downloads, where the script leaves them, and where the user looked.
+    pub fn backups(&self) -> Result<Vec<BackupView>> {
+        let mut roots: Vec<_> =
+            self.settings()?.destination.filter(destination::Destination::is_connected).map(|one| one.path).into_iter().collect();
+        // Without the permission macOS would ask, and nobody would know why.
+        if self.place.has_full_access() {
+            roots.push(self.place.home.join("Downloads"));
+        }
+        roots.extend(lock(&self.looked).iter().cloned());
+        let found = library::find(&roots);
+        for one in found.iter().filter(|one| one.kind == Kind::Folder) {
+            let catalog = restore::read_catalog(one, &self.stop, &mut |_| {})?;
+            lock(&self.catalogs).insert(one.id.clone(), catalog);
+        }
+        let views = found.iter().map(|one| self.view(one)).collect();
+        *lock(&self.found) = found;
+        Ok(views)
+    }
+
+    /// Also looks in a folder that the user chose.
+    pub fn look_in(&self, folder: &Path) -> Result<Vec<BackupView>> {
+        let folder = folder.canonicalize()?;
+        if library::find(std::slice::from_ref(&folder)).is_empty() {
+            return Err(AppError::new("no_backups", self.place.show(&folder)));
+        }
+        lock(&self.looked).push(folder);
+        self.backups()
+    }
+
+    fn backup(&self, id: &str) -> Result<Found> {
+        let found = lock(&self.found).iter().find(|one| one.id == id).cloned();
+        found.filter(|one| one.path.exists()).ok_or_else(|| AppError::new("gone", ""))
+    }
+
+    /// What Finder has to show of a backup.
+    pub fn path_of(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.backup(id)?.path)
+    }
+
+    /// Finds out what a backup with only one archive has.
+    pub fn read_backup(&self, id: &str, tell: &mut dyn FnMut(f64)) -> Result<BackupView> {
+        let backup = self.backup(id)?;
+        let _busy = self.begin()?;
+        let _awake = Awake::new();
+        let catalog = restore::read_catalog(&backup, &self.stop, tell)?;
+        lock(&self.catalogs).insert(backup.id.clone(), catalog);
+        Ok(self.view(&backup))
+    }
+
+    /// Returns how to show it.
+    pub fn choose_target(&self, folder: &Path) -> Result<String> {
+        let folder = folder.canonicalize()?;
+        tempfile::Builder::new()
+            .prefix(".backup-vlv-")
+            .tempfile_in(&folder)
+            .map_err(|e| AppError::new("read_only", e.to_string()))?;
+        let shown = self.place.show(&folder);
+        *lock(&self.target) = Some(folder);
+        Ok(shown)
+    }
+
+    fn target(&self, elsewhere: bool) -> Result<PathBuf> {
+        if !elsewhere {
+            return Ok(self.place.home.clone());
+        }
+        // It is not created again: the disk could be gone.
+        lock(&self.target).clone().filter(|folder| folder.is_dir()).ok_or_else(|| AppError::new("no_target", ""))
+    }
+
+    pub fn existing(&self, ids: &[Id], elsewhere: bool) -> Result<Vec<Existing>> {
+        Ok(restore::existing(&self.place, &self.target(elsewhere)?, ids))
+    }
+
+    pub fn restore(&self, id: &str, ids: &[Id], mode: Mode, elsewhere: bool, tell: &mut dyn FnMut(&Progress)) -> Result<Report> {
+        let backup = self.backup(id)?;
+        let target = if mode == Mode::Check { self.place.home.clone() } else { self.target(elsewhere)? };
+        let catalog = lock(&self.catalogs).get(id).cloned();
+        let available = self.view(&backup).sections.ok_or_else(|| AppError::new("unread", ""))?;
+        let sections: Vec<_> = available.iter().map(|part| part.id).filter(|id| ids.contains(id)).collect();
+        if sections.is_empty() {
+            return Err(AppError::new("nothing", ""));
+        }
+        let _busy = self.begin()?;
+        let _awake = Awake::new();
+        let plan = restore::Plan {
+            place: &self.place,
+            tools: &self.tools,
+            backup: &backup,
+            catalog: catalog.as_ref(),
+            sections,
+            mode,
+            target: &target,
+        };
+        let report = restore::run(&plan, &self.stop, tell)?;
+        *lock(&self.last) = report.path.clone();
+        Ok(report)
+    }
+
+    /// Folder of the last backup or restoration of this session.
     pub fn last_folder(&self) -> Option<PathBuf> {
         lock(&self.last).clone()
     }
+}
+
+fn parts(catalog: &Catalog) -> Vec<Part> {
+    catalog.sections().into_iter().map(|id| Part { id, bytes: None }).collect()
 }
