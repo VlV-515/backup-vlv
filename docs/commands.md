@@ -29,10 +29,12 @@ BACKUP_HOME=/path/to/fictional/home "dist/Backup vlv.app/Contents/MacOS/backup-v
 
 In a fictional home, Brave is open while `SingletonLock` exists in its folder, and Claude while
 `.demo-claude` exists. Its Trash is `.Trash` inside it. It never sends notifications,
-unless `BACKUP_NOTIFY=1`.
+unless `BACKUP_NOTIFY=1`. Its Keychain is the file `.demo-keychain`. The real one is only tried by hand, with an entry of
+its own that is deleted at the end: `cargo test --lib keychain -- --ignored`.
 
 The browser version accepts `?lang=es`, `?theme=light`, `?first` (no destination yet), `?off` (the NAS is
-not connected), `?tight` (little space), `?brave` (Brave is open), `?claude` (Claude is open), `?single` (a backup in one file), `?empty` (no backups), `?full` (the newest backup has everything), `?own` (an own folder), `?notrash` (a disk without Trash), `?denied` (without permission),
+not connected), `?tight` (little space), `?brave` (Brave is open), `?claude` (Claude is open), `?single` (a backup in one file), `?empty` (no backups), `?full` (the newest backup has everything), `?own` (an own folder), `?notrash` (a disk without Trash), `?password` (new backups have one),
+`?locked` (the backups ask for it: `demo1234`), `?denied` (without permission),
 `?access` (first screen), `?notes` (something could not be read), `?failure` (the NAS leaves in the middle),
 `?broken` (damaged settings) and `?time=2000` (duration of a backup, in milliseconds).
 

@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.0-E6B450" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/version-0.4.0-E6B450" alt="Version 0.4.0">
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white" alt="macOS 13 or later">
   <img src="https://img.shields.io/badge/Rust-Tauri%202-DEA584?logo=rust&logoColor=white" alt="Built with Rust and Tauri 2">
   <img src="https://img.shields.io/badge/Telemetry-None-2D7FF9" alt="No telemetry">
@@ -55,6 +55,8 @@ Before a trip, before a big update, before giving your Mac away. Open Backup vlv
 | Configuration | `.zshrc`, `.gitconfig`, `.config`, terminal history and other settings, and a list of what Homebrew installed |
 
 **Add a folder** saves any other one of your home folder. In Settings you can leave out `node_modules` and `target`, which your projects can download or build again.
+
+**Protect with a password**, in Settings, encrypts every new backup. Your Mac remembers the password in its Keychain, so it only asks for it on another Mac. If you lose it, nobody can open those backups. The names of the sections and of your own folders can still be read.
 
 A section appears only if your Mac has it. The app remembers which ones you checked, and where you save.
 

@@ -14,6 +14,7 @@ description: Build, fix, test and package Backup vlv, the macOS backup app made 
 | Packing, compressing and verifying one archive | `src-tauri/src/archive.rs` |
 | Order, progress, cancel and the report | `src-tauri/src/backup.rs` |
 | Restoring, and putting things in their place | `src-tauri/src/restore.rs`, `putting.rs` |
+| Password | `src-tauri/src/crypto.rs`, `src/components/PasswordDialog.svelte` |
 | Choosing files of a backup | `src-tauri/src/files.rs`, `src/components/Files.svelte` |
 | Finding backups, and which are old | `src-tauri/src/library.rs` |
 | What can run, and settings in memory | `src-tauri/src/engine.rs` |

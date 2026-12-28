@@ -51,6 +51,7 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 - Estados por item/sección: 0 pendiente, 1 en curso, 2 listo, 3 omitido, 4 listo con avisos.
 - `bloque`/`barra` redibujan N filas + barra + tiempos en su lugar con escapes ANSI (cursor arriba `\033[NA`) y `BLOQUE_L` guarda cuántas líneas ocupa; `fin` baja el cursor debajo. Si el terminal es más angosto que las líneas, el redibujado se rompe.
 - El avance de `tar` sale de `-vv`: `lanzar_tar` manda stderr a un FIFO que lee un `awk` que suma el campo de tamaño (`$6`) de las líneas `a perms ...` y escribe el acumulado en `$PROG`. Asume que el grupo del archivo no tiene espacios. tar lista un archivo al empezarlo, por eso se reporta lo ya terminado y la barra se queda quieta con archivos enormes. `terminar_tar` recoge códigos de salida.
+- `apartar_ilegibles` excluye antes lo que no se puede leer y lo anota: si `tar` no puede abrir un archivo, abandona el resto de esa carpeta sin decirlo.
 - Tamaños con `du -sAk` (tamaño aparente, comparable con lo que reporta `tar`); `tam_sin_excl` resta las carpetas excluidas con `find -prune`.
 
 ### Restaurar
@@ -58,12 +59,15 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 - Detecta tres formatos: carpeta seccionada (`<Nombre>-FECHA.tar.gz` por sección, que adentro traen `<Nombre>-FECHA/<dest>`), `FECHA.tar.gz` de `--full` (se extrae entero a un temporal; `claude` va bajo `Claudio/`) o la carpeta `--full` ya descomprimida.
 - Orden fijo `ORDEN_REST`: home, ssh, gpg, desktop, pictures, documents, music, sites, brave, claude (siempre al final). Brave y Claude/Claude Code abiertos bloquean (salvo `--destino`).
 - Reemplazar (default) mueve lo existente a `<ruta>.antes-FECHA-HORA[-n]` y copia con `ditto`; mezclar usa `rsync -a --update` / `cp` si es más nuevo. Nunca borra. Tras ssh/gpg ajusta permisos (700 carpetas, 600 llaves, 644 `.pub`). El Brewfile va a `~/Brewfile` y al final se imprime `brew bundle install --file="$HOME/Brewfile"` (o se corre con `--con-brew`).
+- `descomprimir` revisa el archivo con `gzip -t` antes de usarlo. Si está dañado o no hay espacio, esa sección falla y no se toca nada de ella; las demás siguen y el código de salida no es 0.
+- `apartar` mueve lo que había. macOS no deja mover Escritorio, Documentos, Imágenes ni Música: ahí mueve lo de adentro.
 - `respaldar` copia el propio script dentro de cada carpeta de respaldo (`copiar_herramienta`) para restaurar en otro Mac.
 
 ## Restricciones del entorno
 
 - Debe correr con `/bin/bash` 3.2 de macOS: sin arrays asociativos, `mapfile`, `${var,,}`; con `set -u` los arrays vacíos exigen la forma `${arr[@]+"${arr[@]}"}`. Evitar `< <(...)`: usar `<<< "$(...)"`.
-- `restaurar` también entiende las carpetas propias de la app: `Carpeta-Trabajo›Videos-FECHA.tar.gz` va en `~/Trabajo/Videos`. No se pueden elegir con `--solo`.
+- `restaurar` también entiende las carpetas propias de la app: `Carpeta-Trabajo›Videos-FECHA.tar.gz` va en `~/Trabajo/Videos`. `agregar_carpetas` las suma a las secciones; el menú las muestra y se pueden elegir ahí, pero no con `--solo`.
+- `restaurar` abre los respaldos con contraseña de la app (`.tar.gz.age`) con la copia de la app que viene dentro (`Backup vlv.app.zip`), o la de `/Applications`. Cada archivo se descifra completo en la carpeta temporal antes de usarlo. Lo prueba `src-tauri/tests/rescue.rs`.
 - El script se relanza en bash si los llaman con `sh script` (modo POSIX, donde la sintaxis de arriba falla). Mantener ese bloque inicial.
 - En una terminal UTF-8, `$variable…` (variable pegada a un carácter no ASCII) se lee como otra variable y detiene el script. Escribir `${variable}…`.
 - Herramientas BSD de macOS: `stat -f %z`, `sed -i ''`, `xargs` que no corre con entrada vacía.

@@ -41,7 +41,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 ## Roadmap
 
-- 0.4.0: encryption with a password.
+Everything that was planned is done. The user decides when it is 1.0.0.
 
 ## Git
 
