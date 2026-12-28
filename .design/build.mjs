@@ -1,4 +1,4 @@
-// Builds options.html, the page to choose the design and the icon. All data is fictional.
+// Builds options.html (designs and first icons) and icons.html (second round of icons). All data is fictional.
 // Usage: node .design/build.mjs [folder with the PNG icons of the other apps]
 import { readFileSync as read, writeFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -11,7 +11,9 @@ const icons = Object.fromEntries(Object.entries(names).map(([k, n]) => {
   const { node } = JSON.parse(src.match(/__iconData = (\{.*\});/)[1])
   return [k, node.map(([t, a]) => `<${t} ${Object.entries(a).map(([x, y]) => `${x}="${y}"`).join(' ')}/>`).join('')]
 }))
-const marks = readdirSync(join(here, 'icons')).filter(f => f.endsWith('.svg')).sort().map(f => read(join(here, 'icons', f), 'utf8').replace(/ width="1024" height="1024">/, '>'))
+const drawings = folder => readdirSync(join(here, folder)).filter(f => f.endsWith('.svg')).sort().map(f => read(join(here, folder, f), 'utf8').replace(/ width="1024" height="1024">/, '>'))
 const fam = process.argv[2] ? readdirSync(process.argv[2]).filter(f => f.endsWith('.png')).map(f => `data:image/png;base64,${read(join(process.argv[2], f)).toString('base64')}`) : []
-writeFileSync(join(here, 'options.html'), read(join(here, 'template.html'), 'utf8')
-  .replace('/*DATA*/', () => `const ICONS=${JSON.stringify(icons)},MARKS=${JSON.stringify(marks)},FAMILY=${JSON.stringify(fam)}`))
+const page = (template, folder, out) => writeFileSync(join(here, out), read(join(here, template), 'utf8')
+  .replace('/*DATA*/', () => `const ICONS=${JSON.stringify(icons)},MARKS=${JSON.stringify(drawings(folder))},FAMILY=${JSON.stringify(fam)}`))
+page('template.html', 'icons/round-1', 'options.html')
+page('icons.template.html', 'icons', 'icons.html')

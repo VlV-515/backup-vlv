@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<linearGradient id="piBase" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232b3b"/><stop offset="1" stop-color="#0b0e14"/></linearGradient>
+<linearGradient id="piEdge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6680"/><stop offset="1" stop-color="#1a2130"/></linearGradient>
+<linearGradient id="piGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd37a"/><stop offset="1" stop-color="#e0a234"/></linearGradient>
+<linearGradient id="piBlue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#94ccff"/><stop offset="1" stop-color="#55a3f0"/></linearGradient>
+<linearGradient id="piGreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9be87f"/><stop offset="1" stop-color="#69c44c"/></linearGradient>
+<linearGradient id="piRed" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8d95"/><stop offset="1" stop-color="#e65a67"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#piEdge)"/>
+<rect x="105" y="105" width="814" height="814" rx="181" fill="url(#piBase)"/>
+<circle cx="372" cy="262" r="58" fill="url(#piBlue)"/>
+<circle cx="496" cy="222" r="58" fill="url(#piGreen)"/>
+<circle cx="620" cy="262" r="58" fill="url(#piRed)"/>
+<path d="M262 566C214 566 198 528 206 494" fill="none" stroke="#e0a234" stroke-width="32" stroke-linecap="round"/>
+<rect x="328" y="708" width="104" height="124" rx="40" fill="#c98d2c"/>
+<rect x="582" y="708" width="104" height="124" rx="40" fill="#c98d2c"/>
+<path d="M610 420L716 344C734 332 754 342 754 364V500Z" fill="url(#piGold)" stroke="#e8ad43" stroke-width="20" stroke-linejoin="round"/>
+<ellipse cx="506" cy="584" rx="272" ry="204" fill="url(#piGold)"/>
+<rect x="706" y="522" width="128" height="140" rx="52" fill="#fff0cc"/>
+<path d="M758 572V612M792 572V612" stroke="#1a1200" stroke-width="22" stroke-linecap="round"/>
+<circle cx="668" cy="528" r="26" fill="#1a1200"/>
+<path d="M408 446H584" stroke="#1a1200" stroke-width="36" stroke-linecap="round"/>
+</svg>

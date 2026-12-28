@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Backup vlv: iconos, segunda ronda</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e14;--panel:#0f131a;--block:#171d29;--raised:#1c2230;--line:#252c38;--ink:#d2d0c9;--strong:#ece9e1;--muted:#8d95a1;--accent:#e6b450}
+:root[data-theme=light]{color-scheme:light;--bg:#fcfcfc;--panel:#f3f4f5;--block:#eceff2;--raised:#fff;--line:#d5d9dd;--ink:#343a40;--strong:#22262a;--muted:#5f676f;--accent:#f2ae49}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+h1,h2,p{margin:0}h1,h2{color:var(--strong);letter-spacing:-.02em}h1{font-size:28px}h2{font-size:17px;margin-top:6px}
+.muted{color:var(--muted)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1100px;margin:auto;padding:28px 24px 60px}
+.top{display:flex;gap:20px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.seg{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{height:30px;padding:0 13px;border:0;border-radius:8px;background:none;color:var(--muted);font-weight:600;font-size:13px}
+.seg button[aria-pressed=true]{background:var(--raised);color:var(--strong)}
+.marks{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:20px}
+.mark{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 18px 18px;text-align:center}
+.mark:hover{background:var(--block)}.mark[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.mark>svg{width:min(180px,100%);height:auto}
+.sizes{display:flex;gap:14px;justify-content:center;align-items:center;margin-top:10px}
+#now{margin-top:24px}
+.dock{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:12px;margin-top:10px}
+.dock img,.dock svg{width:68px;height:68px}.dock svg{outline:2px solid var(--accent);border-radius:16px}
+@media(max-width:560px){.marks{grid-template-columns:repeat(2,1fr)}}
+</style>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div><h1>Iconos, segunda ronda</h1><p class="muted">Haz clic en un icono para verlo junto a tus demás apps.</p></div>
+    <div class="seg" id="theme"><button data-v="dark">Oscuro</button><button data-v="light">Claro</button></div>
+  </div>
+  <div class="marks" id="marks"></div>
+  <p class="muted" id="now"></p>
+  <div class="dock" id="dock"></div>
+</div>
+<script>
+/*DATA*/
+const T = [
+  ['4. Disquete', 'El símbolo de «guardar» de toda la vida.'],
+  ['5. Salvavidas', 'Lo que te rescata cuando algo sale mal.'],
+  ['6. Paracaídas', 'El de reserva: tus cosas aterrizan a salvo.'],
+  ['7. Alcancía', 'Guardas hoy para cuando lo necesites.'],
+  ['8. Bellota', 'Como la ardilla: guardar para el invierno.'],
+  ['9. Regreso', 'Todo vuelve a como estaba.'],
+]
+let pick = 0
+// Each copy of a drawing needs its own gradient ids.
+const copy = (k, tag, size) => MARKS[k].replace(/(id="|url\(#)/g, `$1${tag}${k}`)
+  .replace('<svg ', size ? `<svg style="width:${size}px;height:${size}px" ` : '<svg ')
+function render() {
+  const root = document.documentElement
+  marks.innerHTML = T.map(([t, d], k) => `<button class="mark" aria-pressed="${k == pick}" data-k="${k}">${copy(k, 'm')}<h2>${t}</h2><p class="muted">${d}</p><span class="sizes">${[64, 32, 20].map(z => copy(k, 's' + z, z)).join('')}</span></button>`).join('')
+  now.textContent = `${T[pick][0]} junto a la familia:`
+  const line = FAMILY.map(f => `<img alt="" src="${f}">`)
+  line.splice(5, 0, copy(pick, 'd'))
+  dock.innerHTML = line.join('')
+  theme.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v == root.dataset.theme))
+}
+document.addEventListener('click', e => {
+  const m = e.target.closest('.mark'), t = e.target.closest('#theme button')
+  if (m) pick = +m.dataset.k
+  if (t) document.documentElement.dataset.theme = t.dataset.v
+  if (m || t) render()
+})
+render()
+</script>
+</body>
+</html>
