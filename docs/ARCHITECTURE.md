@@ -12,6 +12,8 @@ src-tauri/src/
   backup.rs          one backup, section by section
   restore.rs         one restoration, section by section
   putting.rs         puts what was unpacked in its place, and keeps what was there
+  files.rs           the files of one section, to choose some
+  history.rs         what the app did
   library.rs         finds backups and knows what each one has
   progress.rs        states, progress and report of both
   archive.rs         one archive: pack, compress, verify
@@ -20,7 +22,7 @@ src-tauri/src/
   destination.rs     where backups go
   settings.rs        one JSON file
   place.rs           the home folder, real or fictional
-  macos.rs           Brave, Claude and sleep
+  macos.rs           Brave, Claude, sleep, Trash and notifications
 rescue/              the script that restores without the app
 ```
 
@@ -79,6 +81,30 @@ are ignored: they only make sense while their program is open.
 Backups are looked for in the destination, in Downloads (where the script leaves them) if there is Full
 Disk Access, and in the folders that the user chooses. The interface only gets an id of each one.
 
+### Only some files
+
+`tar -t` gives the names of one section, and Rust keeps them while the screen is open. The interface
+gets a position for each one and sends positions back. tar reads names as patterns, so they are escaped.
+Each file takes its place like a section does, and the whole archive is still checked.
+
+## Own folders
+
+An own folder is another section. Its id is `own:Work/Movies` and its archive
+`Carpeta-Work›Movies-27DIC2026.tar.gz`: the name alone says where it goes, so another Mac or the script can
+restore it. It has to be inside the home folder and not overlap another section.
+
+## What can be built again
+
+If the user turns it on, `measure.rs` finds each `node_modules` next to a `package.json` and each `target` next
+to a `Cargo.toml`, and tar gets their exact paths. A folder that only has the same name is saved. It only
+looks in Desktop, Documents, Sites and own folders.
+
+## Cleaning
+
+A backup is old if every section in it has enough newer copies in the same place. Backups in one file are
+never old, because nobody knows what they have. Rust decides again when the user confirms, and only of what
+was shown. If the disk has no Trash, nothing is deleted.
+
 ## The destination
 
 The settings keep the folder, its mount point and, for a NAS, its address. If the NAS is off,
@@ -107,6 +133,7 @@ section that cannot be read says so.
 | `rustix` | Free space, mount point, reading without the cache |
 | `tempfile` | The folder of symlinks |
 | `objc2-app-kit`, `objc2-foundation` | Whether Brave or Claude are open. Tauri already uses them |
+| `objc2-user-notifications`, `block2` | Say that it ended, if the user is in another app. macOS asks for permission the first time that something runs |
 | `tauri-plugin-dialog`, `-opener`, `-single-instance` | Choose a folder, open the backup, only one app |
 
 There is no `unsafe` code.

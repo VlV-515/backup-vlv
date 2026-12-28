@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.2.0-E6B450" alt="Version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.3.0-E6B450" alt="Version 0.3.0">
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white" alt="macOS 13 or later">
   <img src="https://img.shields.io/badge/Rust-Tauri%202-DEA584?logo=rust&logoColor=white" alt="Built with Rust and Tauri 2">
   <img src="https://img.shields.io/badge/Telemetry-None-2D7FF9" alt="No telemetry">
@@ -54,6 +54,8 @@ Before a trip, before a big update, before giving your Mac away. Open Backup vlv
 | Brave | The whole profile, without its caches. Brave has to be closed |
 | Configuration | `.zshrc`, `.gitconfig`, `.config`, terminal history and other settings, and a list of what Homebrew installed |
 
+**Add a folder** saves any other one of your home folder. In Settings you can leave out `node_modules` and `target`, which your projects can download or build again.
+
 A section appears only if your Mac has it. The app remembers which ones you checked, and where you save.
 
 ## Restore
@@ -62,6 +64,7 @@ Open **Restore**, choose what you want back and press the button. Before anythin
 
 - **Replace** sets aside what you have, with `.antes-` and the date in its name. **Merge** adds what is missing and updates what is older. Neither deletes anything.
 - **Only check** reads the backup whole and changes nothing.
+- **Choose files** opens a section, so you can search and bring back a single file or folder.
 - **Another folder** leaves your home folder alone.
 - Each archive is unpacked and checked before it takes its place. If it is damaged, or you cancel, that section stays as it was. For a while it needs space for both copies.
 - SSH and GPG keys get back the permissions that they need.
@@ -70,7 +73,9 @@ Open **Restore**, choose what you want back and press the button. Before anythin
 
 **On a new Mac**, every backup has `Backup vlv.app.zip`, a copy of the app. Open it, open the app, and in **Restore** look in the folder of your backups.
 
-**My backups** shows all of them, also those of the script that came before this app.
+**My backups** shows all of them, also those of the script that came before this app, and a history of what the app did.
+
+**Clean up** finds the backups that you no longer need to have the last copies of every section, and moves them to the Trash after you confirm. The only copy of something is never in that list. Most NAS have no Trash: there the app deletes nothing, and shows you the backup in Finder.
 
 Brave encrypts passwords and cookies with a key of each Mac, so on another Mac they cannot be read.
 

@@ -63,6 +63,7 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 ## Restricciones del entorno
 
 - Debe correr con `/bin/bash` 3.2 de macOS: sin arrays asociativos, `mapfile`, `${var,,}`; con `set -u` los arrays vacíos exigen la forma `${arr[@]+"${arr[@]}"}`. Evitar `< <(...)`: usar `<<< "$(...)"`.
+- `restaurar` también entiende las carpetas propias de la app: `Carpeta-Trabajo›Videos-FECHA.tar.gz` va en `~/Trabajo/Videos`. No se pueden elegir con `--solo`.
 - El script se relanza en bash si los llaman con `sh script` (modo POSIX, donde la sintaxis de arriba falla). Mantener ese bloque inicial.
 - En una terminal UTF-8, `$variable…` (variable pegada a un carácter no ASCII) se lee como otra variable y detiene el script. Escribir `${variable}…`.
 - Herramientas BSD de macOS: `stat -f %z`, `sed -i ''`, `xargs` que no corre con entrada vacía.

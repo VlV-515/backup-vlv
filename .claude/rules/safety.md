@@ -15,6 +15,9 @@ A backup that looks good and is not is the worst bug this app can have.
   says "complete" without notes, and does not count as the last backup if a section failed.
 - The destination has to exist and be on the same disk as when it was chosen: a NAS that is
   off must not fill this Mac. It cannot be inside a section.
+- Old backups only go to the Trash, after the user confirms, and never the last copy of a section. A disk
+  without Trash deletes nothing.
+- What the user leaves out is found by what it is, not only by its name, and the report counts it.
 - The interface sends ids of sections and of backups. No command receives a path.
 - Keep the names in `sections.rs` and the format of the archives: `rescue/respaldo-mac.sh` restores
   them, and a test proves it. A copy of the app goes inside every backup.
@@ -23,6 +26,7 @@ A backup that looks good and is not is the worst bug this app can have.
 - Brave is skipped while it is open. Its databases would be copied half written. Claude is also skipped
   if it is open when it is restored.
 - If the settings cannot be read, stop and say so.
+- Tests and fictional homes never use the real Trash.
 - No telemetry and no network use. The app only opens the address of the NAS when the user presses
   Connect. Homebrew runs with its updates and analytics turned off.
 - Never test over real folders or a real NAS. Tests use temporary homes; the app uses

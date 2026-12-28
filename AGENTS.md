@@ -41,7 +41,6 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 ## Roadmap
 
-- 0.3.0: own folders, exclusions, history, restore one file, clean old backups.
 - 0.4.0: encryption with a password.
 
 ## Git
