@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, Check, Minus, TriangleAlert, X } from '@lucide/svelte';
   import { app } from '../lib/app.svelte';
-  import { duration, size, t } from '../lib/i18n.svelte';
+  import { duration, nameOf, size, t } from '../lib/i18n.svelte';
   import { isBusy, isDone, stateText } from '../lib/report';
   import type { Outcome } from '../lib/types';
   import SectionIcon from './SectionIcon.svelte';
@@ -42,7 +42,7 @@
           {:else if one.state === 'skipped'}<Minus size={18} />
           {:else}<SectionIcon of={one.id} />{/if}
         </span>
-        <b class="grow cut">{t(`section.${one.id}`)}</b>
+        <b class="grow cut">{nameOf(one.id)}</b>
         <span class="small number {one.state}">{stateText(one, app.job, progress?.part)}</span>
         <span class="amount number muted">{bytes(one) === null ? '' : size(bytes(one) ?? 0)}</span>
       </li>

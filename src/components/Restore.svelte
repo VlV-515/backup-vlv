@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Archive, Check, ChevronRight } from '@lucide/svelte';
   import { app } from '../lib/app.svelte';
-  import { count, day, size, t } from '../lib/i18n.svelte';
+  import { aboutOf, count, day, nameOf, size, t } from '../lib/i18n.svelte';
   import NoBackups from './NoBackups.svelte';
+  import RestoreOptions from './RestoreOptions.svelte';
   import SectionIcon from './SectionIcon.svelte';
-  import Segmented from './Segmented.svelte';
 
   const backup = $derived(app.picked);
   const none = $derived(!app.wanted.length || !app.idle);
@@ -25,6 +25,12 @@
     {/if}
   </header>
   <NoBackups />
+  {#if backup?.sections && app.reading !== null}
+    <div class="card row">
+      <span class="grow muted number">{t('readingIt', { percent: Math.floor(app.reading * 100) })}</span>
+      <button class="plain" disabled={app.cancelling} onclick={app.cancel}>{t(app.cancelling ? 'cancelling' : 'cancel')}</button>
+    </div>
+  {/if}
   {#if backup}
     <div class="place">
       <Archive size={20} />
@@ -47,16 +53,7 @@
         </div>
       </div>
     {:else}
-      <div class="card">
-        <div class="row">
-          <div class="grow"><b>{t('whereTitle')}</b><div class="small muted cut">{app.elsewhere ? app.target : t('whereHome')}</div></div>
-          <Segmented label={t('whereTitle')} value={app.elsewhere ? 'other' : 'home'} options={[{ value: 'home', label: t('thisMac') }, { value: 'other', label: t('anotherFolder') }]} onchange={(where) => app.setElsewhere(where === 'other')} />
-        </div>
-        <div class="row">
-          <div class="grow"><b>{t('existingTitle')}</b><div class="small muted">{t(`modeText.${app.mode}`)}</div></div>
-          <Segmented label={t('existingTitle')} value={app.mode} options={(['replace', 'merge'] as const).map((value) => ({ value, label: t(`mode.${value}`) }))} onchange={(mode) => (app.mode = mode)} />
-        </div>
-      </div>
+      <RestoreOptions />
       <ul class="card checks">
         {#each backup.sections as { id, bytes } (id)}
           <li>
@@ -64,7 +61,7 @@
               <input type="checkbox" checked={app.wanted.includes(id)} onchange={() => app.toggleWanted(id)} />
               <span class="box"><Check size={14} strokeWidth={3} /></span>
               <span class="icon"><SectionIcon of={id} /></span>
-              <b>{t(`section.${id}`)}</b>
+              <b>{nameOf(id)}</b>
             </label>
             {#if id === 'brave' && app.open.brave && !app.elsewhere}
               <span class="small warn grow cut">{t('braveOpen')}</span>
@@ -75,8 +72,9 @@
             {:else if id === 'claude' && app.open.claudeCode && !app.elsewhere}
               <span class="small warn grow cut">{t('claudeCodeOpen')}</span>
             {:else}
-              <span class="small muted grow cut">{t(`about.${id}`)}</span>
+              <span class="small muted grow cut">{aboutOf(id)}</span>
             {/if}
+            <button class="plain" disabled={!app.idle} onclick={() => app.openFiles(id)}>{t('chooseFiles')}</button>
             <span class="amount number muted">{bytes === null ? '' : size(bytes)}</span>
           </li>
         {/each}

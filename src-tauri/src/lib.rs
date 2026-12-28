@@ -6,6 +6,8 @@ mod commands;
 mod destination;
 mod engine;
 mod error;
+mod files;
+mod history;
 mod library;
 mod macos;
 mod measure;
@@ -38,6 +40,13 @@ fn own_app() -> Option<PathBuf> {
     program.ancestors().find(|path| path.extension().is_some_and(|extension| extension == "app")).map(Path::to_path_buf)
 }
 
+/// The Trash of a fictional home. Never the real one.
+fn fictional_trash(place: &Place, path: &Path) -> error::Result<()> {
+    let trash = place.home.join(".Trash");
+    std::fs::create_dir_all(&trash)?;
+    Ok(std::fs::rename(path, trash.join(path.file_name().unwrap_or_default()))?)
+}
+
 fn tools(place: &Place) -> Tools {
     if place.fictional {
         // Never what this Mac really has.
@@ -46,10 +55,10 @@ fn tools(place: &Place) -> Tools {
             let has = |file| place.home.join(file).exists();
             Open { brave: has(DEMO_BRAVE), claude: has(DEMO_CLAUDE), claude_code: false }
         };
-        return Tools { open, brew: brew.is_file().then_some(brew), app: own_app() };
+        return Tools { open, brew: brew.is_file().then_some(brew), trash: fictional_trash, app: own_app() };
     }
     let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].map(Path::new).into_iter().find(|path| path.is_file());
-    Tools { open: |_| macos::open(), brew: brew.map(Path::to_path_buf), app: own_app() }
+    Tools { open: |_| macos::open(), brew: brew.map(Path::to_path_buf), trash: |_, path| macos::trash(path), app: own_app() }
 }
 
 fn show(app: &AppHandle) {
@@ -117,6 +126,16 @@ pub fn run() {
             commands::choose_target,
             commands::existing,
             commands::restore,
+            commands::open_files,
+            commands::browse,
+            commands::close_files,
+            commands::history,
+            commands::old_backups,
+            commands::clean_backups,
+            commands::add_folder,
+            commands::remove_folder,
+            commands::ask_to_notify,
+            commands::notify,
             commands::open_backup,
             commands::quit,
             commands::open_page,

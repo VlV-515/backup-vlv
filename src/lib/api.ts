@@ -2,7 +2,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { demo } from './demo';
-import type { Backup, Destination, Existing, Measured, Mode, Open, Page, Program, Progress, Report, Section, Settings, Snapshot } from './types';
+import type { Backup, Cleaned, Destination, Existing, Files, Measured, Mode, Open, Page, Past, Program, Progress, Report, Section, Settings, Snapshot } from './types';
 
 export interface Api {
   load(): Promise<Snapshot>;
@@ -29,8 +29,23 @@ export interface Api {
   showBackup(id: string): Promise<void>;
   /** Asks where to restore, and returns how to show it. */
   chooseTarget(): Promise<string | null>;
-  existing(ids: Section[], elsewhere: boolean): Promise<Existing[]>;
-  restore(id: string, ids: Section[], mode: Mode, elsewhere: boolean): Promise<Report>;
+  /** With `picks`, only those files of the open section. */
+  existing(id: string, ids: Section[], picks: number[] | null, elsewhere: boolean): Promise<Existing[]>;
+  /** Reads the names of the files of a section. Goes through `onReading`. */
+  openFiles(id: string, section: Section): Promise<Files>;
+  browse(folder: number | null, words: string): Promise<Files>;
+  closeFiles(): Promise<void>;
+  history(): Promise<Past[]>;
+  /** What is not needed to have the last `keep` copies of every section. */
+  oldBackups(keep: number): Promise<Backup[]>;
+  cleanBackups(keep: number, ids: string[]): Promise<Cleaned>;
+  /** Asks for a folder. `null` if the user closed the dialog. */
+  addFolder(): Promise<Snapshot | null>;
+  removeFolder(id: Section): Promise<Snapshot>;
+  askToNotify(): Promise<void>;
+  /** Does nothing if the user is looking at the app. */
+  notify(title: string, text: string): Promise<void>;
+  restore(id: string, ids: Section[], picks: number[] | null, mode: Mode, elsewhere: boolean): Promise<Report>;
   openBackup(): Promise<void>;
   openPage(page: Page): Promise<void>;
   /** Cancels what is running and closes the app. */
@@ -61,8 +76,18 @@ const real: Api = {
   readBackup: (id) => invoke('read_backup', { id }),
   showBackup: (id) => invoke('show_backup', { id }),
   chooseTarget: () => invoke('choose_target'),
-  existing: (ids, elsewhere) => invoke('existing', { ids, elsewhere }),
-  restore: (id, ids, mode, elsewhere) => invoke('restore', { id, ids, mode, elsewhere }),
+  existing: (id, ids, picks, elsewhere) => invoke('existing', { id, ids, picks, elsewhere }),
+  openFiles: (id, section) => invoke('open_files', { id, section }),
+  browse: (folder, words) => invoke('browse', { folder, words }),
+  closeFiles: () => invoke('close_files'),
+  history: () => invoke('history'),
+  oldBackups: (keep) => invoke('old_backups', { keep }),
+  cleanBackups: (keep, ids) => invoke('clean_backups', { keep, ids }),
+  addFolder: () => invoke('add_folder'),
+  removeFolder: (id) => invoke('remove_folder', { id }),
+  askToNotify: () => invoke('ask_to_notify'),
+  notify: (title, text) => invoke('notify', { title, text }),
+  restore: (id, ids, picks, mode, elsewhere) => invoke('restore', { id, ids, picks, mode, elsewhere }),
   openBackup: () => invoke('open_backup'),
   openPage: (page) => invoke('open_page', { page }),
   quit: () => invoke('quit'),

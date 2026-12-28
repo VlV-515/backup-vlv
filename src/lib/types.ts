@@ -1,5 +1,7 @@
 /** The same shapes as in Rust. */
-export type Section = 'claude' | 'ssh' | 'gpg' | 'desktop' | 'brave' | 'pictures' | 'documents' | 'music' | 'sites' | 'home';
+export type Known = 'claude' | 'ssh' | 'gpg' | 'desktop' | 'brave' | 'pictures' | 'documents' | 'music' | 'sites' | 'home';
+/** An own folder has its path in the home folder: `own:Work/Movies`. */
+export type Section = Known | `own:${string}`;
 export type State = 'waiting' | 'packing' | 'verifying' | 'verified' | 'unpacking' | 'restored' | 'checking' | 'good' | 'warned' | 'skipped' | 'failed' | 'cancelled';
 /** What is running, or just ended. */
 export type Job = 'backup' | 'restore' | 'check';
@@ -13,6 +15,10 @@ export interface Settings {
   /** Sections that stay out of the backup. */
   unchecked: Section[];
   openWhenDone: boolean;
+  /** Says when it ends, if the user is in another app. */
+  notifyWhenDone: boolean;
+  /** Leaves out `node_modules` and `target`. */
+  skipRebuildable: boolean;
   welcomed: boolean;
 }
 
@@ -51,6 +57,8 @@ export interface Outcome {
   noBrewfile: boolean;
   /** Where the restoration left what was there before. */
   kept: string[];
+  /** Folders that stayed out because they can be built again. */
+  leftOut: number;
 }
 
 export interface Progress {
@@ -105,4 +113,32 @@ export interface Existing {
 export interface AppError {
   code: string;
   detail: string;
+}
+
+/** Something that the app did. */
+export interface Past {
+  job: Job;
+  started: number;
+  ended: number;
+  archived: number;
+  folder: string | null;
+  sections: { id: Section; state: State }[];
+}
+
+/** A file or folder of a backup. `index` is how Rust knows it. */
+export interface Entry {
+  index: number;
+  name: string;
+  inside: string;
+  folder: boolean;
+}
+
+export interface Files {
+  entries: Entry[];
+  more: number;
+}
+
+export interface Cleaned {
+  moved: number;
+  failed: AppError | null;
 }

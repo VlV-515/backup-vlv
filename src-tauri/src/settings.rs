@@ -34,13 +34,25 @@ pub struct Preferences {
     pub unchecked: Vec<Id>,
     /// Shows the backup in Finder when it ends.
     pub open_when_done: bool,
+    /// Says when it ends, if the user is in another app.
+    pub notify_when_done: bool,
+    /// Leaves out what can be downloaded or built again.
+    pub skip_rebuildable: bool,
     /// The user already answered the first screen, about Full Disk Access.
     pub welcomed: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { language: Language::English, theme: Theme::System, unchecked: Vec::new(), open_when_done: true, welcomed: false }
+        Self {
+            language: Language::English,
+            theme: Theme::System,
+            unchecked: Vec::new(),
+            open_when_done: true,
+            notify_when_done: true,
+            skip_rebuildable: false,
+            welcomed: false,
+        }
     }
 }
 
@@ -50,6 +62,8 @@ pub struct Settings {
     #[serde(flatten)]
     pub preferences: Preferences,
     pub destination: Option<Destination>,
+    /// Folders that the user added.
+    pub folders: Vec<Id>,
     /// Unix time of the last backup that ended well.
     pub last_backup: Option<u64>,
 }

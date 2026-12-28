@@ -69,6 +69,7 @@ items_de() {
         ".oh-my-zsh/custom|.oh-my-zsh/custom|.oh-my-zsh/custom|1" \
         ".config|.config|.config|1" \
         "@brewfile|Brewfile|Brewfile|1" ;;
+    carpeta:*) printf '%s\n' "${1#carpeta:}|${1#carpeta:}|${1#carpeta:}|0" ;; # carpetas propias de la app
   esac
 }
 
@@ -926,6 +927,15 @@ cmd_restaurar() {
       for ((i = 0; i < ${#SEC_NOMS[@]}; i++)); do
         case "$nom" in "${SEC_NOMS[$i]}-"*) SRC_ARCH[$i]=$f ;; esac
       done
+    done
+    # Carpetas propias de la app: Carpeta-Trabajo›Videos-FECHA.tar.gz va en ~/Trabajo/Videos
+    for f in "$ORIGEN"/Carpeta-*.tar.gz; do
+      [ -f "$f" ] || continue
+      nom=$(basename "$f" .tar.gz); nom=${nom%-*}; nom=${nom#Carpeta-}
+      nom=$(printf '%s' "$nom" | sed 's|›|/|g')
+      case "/$nom/" in *"/../"* | *"/./"* | *"//"*) continue ;; esac
+      SRC_ARCH[${#SEC_KEYS[@]}]=$f
+      SEC_KEYS+=("carpeta:$nom"); SEC_NOMS+=("$nom"); ORDEN_REST+=("carpeta:$nom")
     done
     local hay=0
     for ((i = 0; i < ${#SEC_KEYS[@]}; i++)); do if [ -n "${SRC_ARCH[$i]}" ]; then hay=1; fi; done

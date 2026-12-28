@@ -2,8 +2,10 @@
 
 use crate::backup::Open;
 use crate::destination::DestinationView;
-use crate::engine::{Engine, Snapshot};
+use crate::engine::{Cleaned, Engine, Snapshot};
 use crate::error::{AppError, Result};
+use crate::files::Page;
+use crate::history::Event;
 use crate::library::BackupView;
 use crate::macos::{self, Program};
 use crate::menu;
@@ -85,13 +87,79 @@ pub fn look_elsewhere(app: AppHandle, engine: Shared) -> Result<Option<Vec<Backu
 /// How much was read arrives as `reading` events.
 #[tauri::command(async)]
 pub fn read_backup(app: AppHandle, engine: Shared, id: String) -> Result<BackupView> {
+    engine.read_backup(&id, &mut reading(&app))
+}
+
+fn reading(app: &AppHandle) -> impl FnMut(f64) {
     let mut last = Instant::now();
-    engine.read_backup(&id, &mut |part| {
+    move |part| {
         if last.elapsed() > Duration::from_millis(150) {
             last = Instant::now();
             let _ = app.emit("reading", part);
         }
-    })
+    }
+}
+
+/// How much was read arrives as `reading` events.
+#[tauri::command(async)]
+pub fn open_files(app: AppHandle, engine: Shared, id: String, section: Id) -> Result<Page> {
+    engine.open_files(&id, section, &mut reading(&app))
+}
+
+/// What a folder of that list has, or what has these words in its name.
+#[tauri::command(async)]
+pub fn browse(engine: Shared, folder: Option<usize>, words: String) -> Result<Page> {
+    engine.browse(folder, &words)
+}
+
+#[tauri::command(async)]
+pub fn close_files(engine: Shared) {
+    engine.close_files();
+}
+
+#[tauri::command(async)]
+pub fn history(engine: Shared) -> Vec<Event> {
+    engine.history()
+}
+
+#[tauri::command(async)]
+pub fn old_backups(engine: Shared, keep: usize) -> Vec<BackupView> {
+    engine.old_backups(keep)
+}
+
+#[tauri::command(async)]
+pub fn clean_backups(engine: Shared, keep: usize, ids: Vec<String>) -> Result<Cleaned> {
+    engine.clean(keep, &ids)
+}
+
+/// Asks for a folder. `None` if the user closed the dialog.
+#[tauri::command(async)]
+pub fn add_folder(app: AppHandle, engine: Shared) -> Result<Option<Snapshot>> {
+    pick(&app)?.map(|folder| engine.add_folder(&folder)).transpose()
+}
+
+#[tauri::command(async)]
+pub fn remove_folder(engine: Shared, id: Id) -> Result<Snapshot> {
+    engine.remove_folder(id)
+}
+
+#[tauri::command(async)]
+pub fn ask_to_notify(engine: Shared) {
+    if engine.can_notify() {
+        macos::ask_to_notify();
+    }
+}
+
+/// Only if the user is looking at something else. The icon of the Dock jumps even without permission.
+#[tauri::command(async)]
+pub fn notify(window: tauri::WebviewWindow, engine: Shared, title: String, text: String) {
+    if window.is_focused().unwrap_or(true) {
+        return;
+    }
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    if engine.can_notify() {
+        macos::notify(&title, &text);
+    }
 }
 
 #[tauri::command(async)]
@@ -111,13 +179,21 @@ pub fn choose_target(app: AppHandle, engine: Shared) -> Result<Option<String>> {
 
 /// What is already where these sections go.
 #[tauri::command(async)]
-pub fn existing(engine: Shared, ids: Vec<Id>, elsewhere: bool) -> Result<Vec<Existing>> {
-    engine.existing(&ids, elsewhere)
+pub fn existing(engine: Shared, id: String, ids: Vec<Id>, picks: Option<Vec<usize>>, elsewhere: bool) -> Result<Vec<Existing>> {
+    engine.existing(&id, &ids, picks.as_deref(), elsewhere)
 }
 
 #[tauri::command(async)]
-pub fn restore(app: AppHandle, engine: Shared, id: String, ids: Vec<Id>, mode: Mode, elsewhere: bool) -> Result<Report> {
-    engine.restore(&id, &ids, mode, elsewhere, &mut |progress| {
+pub fn restore(
+    app: AppHandle,
+    engine: Shared,
+    id: String,
+    ids: Vec<Id>,
+    picks: Option<Vec<usize>>,
+    mode: Mode,
+    elsewhere: bool,
+) -> Result<Report> {
+    engine.restore(&id, &ids, picks.as_deref(), mode, elsewhere, &mut |progress| {
         let _ = app.emit("progress", progress);
     })
 }

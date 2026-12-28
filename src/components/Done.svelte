@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowLeft, Check, ChevronRight, Minus, ShieldCheck, TriangleAlert, X } from '@lucide/svelte';
   import { app } from '../lib/app.svelte';
-  import { clock, coded, count, duration, size, t } from '../lib/i18n.svelte';
+  import { clock, coded, count, duration, nameOf, size, t } from '../lib/i18n.svelte';
   import { ending, isDone, missing, stateText } from '../lib/report';
   import type { Outcome, Report } from '../lib/types';
 
@@ -18,7 +18,7 @@
     {:else if one.state === 'failed'}<X size={18} />
     {:else}<Minus size={18} />{/if}
   </span>
-  <b class="grow cut">{t(`section.${one.id}`)}</b>
+  <b class="grow cut">{nameOf(one.id)}</b>
   <span class="small number {one.state}">{stateText(one, app.job)}{one.kept.length ? ` · ${t('setAside')}` : ''}{one.reason ? ` · ${coded(one.reason)}` : ''}</span>
 {/snippet}
 
@@ -51,11 +51,12 @@
   <ul class="card">
     {#each report.sections as one (one.id)}
       <li>
-        {#if one.state === 'warned' || one.kept.length}
+        {#if one.state === 'warned' || one.kept.length || one.leftOut}
           <details>
             <summary>{@render line(one)}<span class="arrow"><ChevronRight size={16} /></span></summary>
             <div class="notes small">
               {#if one.noBrewfile}<p>{t('noBrewfile')}</p>{/if}
+              {#if one.leftOut}<p>{count('leftOutOne', 'leftOutMany', one.leftOut)}</p>{/if}
               {#if one.kept.length}
                 <p>{t('keptTitle')}</p>
                 {#each one.kept as path (path)}<div class="muted selectable path">{path}</div>{/each}

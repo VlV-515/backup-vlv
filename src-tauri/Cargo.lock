@@ -212,11 +212,13 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "backup-vlv"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "block2",
  "flate2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-user-notifications",
  "rustix",
  "serde",
  "serde_json",
@@ -2201,7 +2203,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
+ "objc2-core-location",
  "objc2-foundation",
 ]
 

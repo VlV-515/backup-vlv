@@ -88,14 +88,13 @@ impl Catalog {
 }
 
 pub fn name_of(id: Id) -> &'static str {
-    SECTIONS.iter().find(|section| section.id == id).map_or("", |section| section.name)
+    id.section().name
 }
 
 /// Every place inside the archive of a section, and its path in the home folder.
 pub fn items_of(id: Id) -> impl Iterator<Item = (&'static str, &'static str)> {
-    let section = SECTIONS.iter().find(move |section| section.id == id);
     let brew = (id == Id::Home).then_some((BREWFILE, BREWFILE));
-    section.into_iter().flat_map(|section| section.items).map(|(from, to)| (*to, *from)).chain(brew)
+    id.section().items.iter().map(|(from, to)| (*to, *from)).chain(brew)
 }
 
 /// Path of an item inside a backup, without the folder that holds everything.
@@ -150,9 +149,10 @@ pub fn read(folder: &Path) -> Option<Found> {
     for entry in std::fs::read_dir(folder).ok()?.flatten() {
         let file = entry.file_name();
         let Some(file) = file.to_str().and_then(|file| file.strip_suffix(".tar.gz")) else { continue };
-        let section = SECTIONS.iter().find(|one| file.strip_prefix(one.name).is_some_and(|rest| rest.starts_with('-')));
-        if let (Some(section), Ok(about)) = (section, entry.metadata()) {
-            archives.push((section.id, entry.path(), about.len()));
+        // An own folder can have `-` in its name; the date is the last part.
+        let id = file.rsplit_once('-').filter(|(_, date)| read_name(date).is_some()).and_then(|(name, _)| Id::from_name(name));
+        if let (Some(id), Ok(about)) = (id, entry.metadata()) {
+            archives.push((id, entry.path(), about.len()));
         }
     }
     if archives.is_empty() {
@@ -160,7 +160,7 @@ pub fn read(folder: &Path) -> Option<Found> {
             SECTIONS.iter().any(|one| items_of(one.id).any(|(item, _)| folder.join(inner(one.id, item, true)).exists()));
         return is_full.then(|| found(folder, name, Kind::Folder, time_of(folder), 0)).flatten();
     }
-    archives.sort_by_key(|(id, ..)| SECTIONS.iter().position(|section| section.id == *id));
+    archives.sort_by_key(|(id, ..)| (SECTIONS.iter().position(|section| section.id == *id).unwrap_or(usize::MAX), name_of(*id)));
     let time = archives.iter().map(|(_, path, _)| time_of(path)).max().unwrap_or(0);
     let bytes = archives.iter().map(|(.., bytes)| bytes).sum();
     found(folder, name, Kind::Sections(archives), time, bytes)
@@ -188,6 +188,27 @@ pub fn find(roots: &[PathBuf]) -> Vec<Found> {
     all
 }
 
+/// Which backups are not needed to have the last `keep` copies of every section. The newest goes first.
+///
+/// Each place counts apart: a copy in Downloads does not replace the one of the NAS. What is in one file
+/// is never here, because nobody knows what it has.
+pub fn old(found: &[Found], keep: usize) -> Vec<Found> {
+    let mut copies: std::collections::HashMap<(Option<&Path>, Id), usize> = std::collections::HashMap::new();
+    let mut old = Vec::new();
+    for one in found {
+        let Kind::Sections(archives) = &one.kind else { continue };
+        let parent = one.path.parent();
+        if archives.iter().all(|(id, ..)| copies.get(&(parent, *id)).is_some_and(|count| *count >= keep.max(1))) {
+            old.push(one.clone());
+            continue;
+        }
+        for (id, ..) in archives {
+            *copies.entry((parent, *id)).or_default() += 1;
+        }
+    }
+    old
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +229,33 @@ mod tests {
         assert_eq!(locate("Claudio/.claude/a", None), Some((Id::Claude, ".claude")));
         assert_eq!(locate("Sites/Claudio/.claude", None), Some((Id::Sites, "Sites")));
         assert_eq!(locate("Brewfile", None), Some((Id::Home, BREWFILE)));
+    }
+
+    #[test]
+    fn the_last_copy_of_a_section_is_never_old() {
+        let one = |path: &str, ids: &[Id]| Found {
+            id: path.into(),
+            path: path.into(),
+            kind: Kind::Sections(ids.iter().map(|id| (*id, PathBuf::new(), 1)).collect()),
+            date: String::new(),
+            number: None,
+            time: 0,
+            bytes: 1,
+        };
+        let full = Found { kind: Kind::Archive, ..one("/nas/full", &[]) };
+        let found = [
+            one("/nas/5", &[Id::Ssh]),
+            one("/mac/5", &[Id::Ssh, Id::Sites]),
+            one("/nas/4", &[Id::Ssh, Id::Sites]),
+            one("/nas/3", &[Id::Ssh]),
+            one("/nas/2", &[Id::Ssh, Id::Sites]),
+            one("/nas/1", &[Id::Ssh, Id::Music]),
+            full,
+        ];
+        let ids = |keep| old(&found, keep).into_iter().map(|one| one.id).collect::<Vec<_>>();
+        assert_eq!(ids(1), ["/nas/3", "/nas/2"]);
+        assert_eq!(ids(0), ids(1));
+        assert_eq!(ids(2), ["/nas/3"]);
+        assert!(ids(3).is_empty());
     }
 }

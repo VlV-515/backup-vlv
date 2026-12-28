@@ -1,8 +1,8 @@
 /** The state of the interface. Components read it and call its methods. */
 import { api } from './api';
-import { coded, language } from './i18n.svelte';
+import { coded, language, t } from './i18n.svelte';
 import { ending } from './report';
-import type { AppError, Backup, Destination, Existing, Job, Measured, Mode, Open, Page, Program, Progress, Report, Section, Settings, Snapshot } from './types';
+import type { AppError, Backup, Destination, Entry, Existing, Files, Job, Measured, Mode, Open, Page, Past, Program, Progress, Report, Section, Settings, Snapshot } from './types';
 
 export type Screen = 'backup' | 'restore' | 'backups' | 'settings';
 
@@ -44,6 +44,15 @@ class App {
   reading = $state<number | null>(null);
   /** What the user has to confirm before restoring. */
   confirming = $state<Existing[] | null>(null);
+
+  /** The section where the user is choosing files. */
+  files = $state<{ section: Section; page: Files; trail: Entry[]; words: string } | null>(null);
+  chosenFiles = $state<Entry[]>([]);
+  history = $state<Past[] | null>(null);
+  /** What the user has to confirm before cleaning. */
+  cleaning = $state<{ keep: number; old: Backup[] } | null>(null);
+  /** Backups that went to the Trash just now. */
+  cleaned = $state<number | null>(null);
 
   /** The screen of what is running or just ended. */
   home = $derived<Screen>(this.job === 'backup' ? 'backup' : 'restore');
@@ -155,11 +164,13 @@ class App {
   };
 
   go = (screen: Screen) => {
+    this.cleaned = null;
     this.screen = screen;
     if (screen === 'restore' || screen === 'backups') void this.findBackups();
   };
   private findBackups = async () => {
     if (!this.idle) return;
+    void api.history().then((past) => (this.history = past));
     this.backups = (await this.attempt(api.backups)) ?? this.backups ?? [];
   };
   lookElsewhere = async () => {
@@ -169,7 +180,8 @@ class App {
   showBackup = (id: string) => this.attempt(() => api.showBackup(id));
   /** Goes to restore this one. */
   pick = (id: string) => {
-    if (this.pickedId !== id) this.wantedIds = [];
+    if (this.picked?.id !== id) this.wantedIds = [];
+    void this.closeFiles();
     this.pickedId = id;
     if (!this.running && this.job !== 'backup') this.report = null;
     this.screen = 'restore';
@@ -200,26 +212,99 @@ class App {
     }
     this.elsewhere = elsewhere;
   };
+  openFiles = async (section: Section) => {
+    const id = this.picked?.id;
+    if (!id || !this.idle) return;
+    [this.reading, this.cancelling, this.chosenFiles] = [0, false, []];
+    try {
+      this.files = { section, page: await api.openFiles(id, section), trail: [], words: '' };
+    } catch (error) {
+      if ((error as AppError).code !== 'stopped') await this.attempt(() => Promise.reject(error));
+    }
+    [this.reading, this.leaving] = [null, false];
+  };
+  closeFiles = async () => {
+    this.asked++;
+    if (!this.files) return;
+    [this.files, this.chosenFiles] = [null, []];
+    await api.closeFiles();
+  };
+  private asked = 0;
+  /** Shows a folder, the start (`[]`), or what has these words. */
+  browse = async (trail: Entry[], words = '') => {
+    if (!this.files) return;
+    const turn = ++this.asked;
+    [this.files.trail, this.files.words] = [trail, words];
+    const page = await this.attempt(() => api.browse(trail.at(-1)?.index ?? null, words.normalize('NFD')));
+    // Another one could have been asked meanwhile.
+    if (page && this.files && turn === this.asked) this.files.page = page;
+  };
+  toggleFile = (entry: Entry) => {
+    const has = this.chosenFiles.some((one) => one.index === entry.index);
+    this.chosenFiles = has ? this.chosenFiles.filter((one) => one.index !== entry.index) : [...this.chosenFiles, $state.snapshot(entry)];
+  };
+  private get picks() {
+    return this.files ? this.chosenFiles.map((one) => one.index) : null;
+  }
+
+  askClean = async (keep = 2) => {
+    const old = await this.attempt(() => api.oldBackups(keep));
+    if (old) this.cleaning = { keep, old };
+  };
+  clean = async () => {
+    if (!this.cleaning) return;
+    const { keep, old } = $state.snapshot(this.cleaning) as { keep: number; old: Backup[] };
+    this.cleaning = null;
+    const done = await this.attempt(() => api.cleanBackups(keep, old.map((one) => one.id)));
+    if (!done) return;
+    this.cleaned = done.moved || null;
+    if (done.failed) await this.attempt(() => Promise.reject(done.failed));
+    const { error } = this;
+    await this.findBackups();
+    this.error = error;
+  };
+
+  addFolder = async () => {
+    const added = await this.attempt(api.addFolder);
+    if (added) this.take(added);
+    if (added) await this.attempt(api.measure);
+  };
+  removeFolder = async (id: Section) => {
+    const removed = await this.attempt(() => api.removeFolder(id));
+    if (removed) this.take(removed);
+  };
+  skipRebuildable = async (skipRebuildable: boolean) => {
+    await this.change({ skipRebuildable });
+    this.sizes = {};
+    await this.attempt(api.measure);
+  };
+
   /** Shows what is going to happen before anything changes. */
   askRestore = async () => {
-    const there = await this.attempt(() => api.existing($state.snapshot(this.wanted), this.elsewhere));
+    const id = this.picked?.id;
+    if (!id) return;
+    const there = await this.attempt(() => api.existing(id, $state.snapshot(this.wanted) as Section[], this.picks, this.elsewhere));
     if (there) this.confirming = there;
   };
   restore = async (mode: Mode = this.mode, ids: Section[] = this.wanted) => {
-    const id = this.picked?.id;
+    const [id, picks] = [this.picked?.id, this.picks];
     this.confirming = null;
     if (!id) return;
-    const report = await this.run(mode === 'check' ? 'check' : 'restore', () => api.restore(id, $state.snapshot(ids) as Section[], mode, this.elsewhere));
+    const report = await this.run(mode === 'check' ? 'check' : 'restore', () => api.restore(id, $state.snapshot(ids) as Section[], picks, mode, this.elsewhere));
     if (report?.folder && mode !== 'check' && this.elsewhere && ending(report) !== 'cancelled' && this.settings?.openWhenDone) void this.attempt(api.openBackup);
     void this.refresh();
   };
 
   private async run(job: Job, start: () => Promise<Report>) {
     if (!this.idle) return;
+    if (this.settings?.notifyWhenDone) void api.askToNotify();
     [this.job, this.running, this.cancelling, this.progress, this.report] = [job, true, false, null, null];
     const report = await this.attempt(start);
     [this.running, this.leaving] = [false, false];
     if (report) this.report = report;
+    if (this.settings?.notifyWhenDone && report && ending(report) !== 'cancelled') {
+      void api.notify(t(`done.${job}.${ending(report)}`), report.folder && report.folder !== '~' ? report.folder : t('appName'));
+    }
     return report;
   }
 

@@ -4,8 +4,10 @@
   import Backups from './components/Backups.svelte';
   import Broken from './components/Broken.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import CleanDialog from './components/CleanDialog.svelte';
   import Done from './components/Done.svelte';
   import ErrorNotice from './components/ErrorNotice.svelte';
+  import Files from './components/Files.svelte';
   import LeavingDialog from './components/LeavingDialog.svelte';
   import Ready from './components/Ready.svelte';
   import Restore from './components/Restore.svelte';
@@ -38,12 +40,14 @@
         {:else if app.screen === 'backups'}<Backups />
         {:else if app.screen === app.home && app.running}<Running />
         {:else if app.screen === app.home && app.report}<Done report={app.report} />
+        {:else if app.screen === 'restore' && app.files}<Files files={app.files} />
         {:else if app.screen === 'restore'}<Restore />
         {:else}<Ready />{/if}
       </main>
     </div>
   {/if}
   {#if app.confirming}<ConfirmDialog there={app.confirming} />{/if}
+  {#if app.cleaning}<CleanDialog old={app.cleaning.old} keep={app.cleaning.keep} />{/if}
   {#if app.leaving}<LeavingDialog />{/if}
   {#if app.error}<ErrorNotice error={app.error} />{/if}
 {/await}

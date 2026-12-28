@@ -2,8 +2,11 @@
   import { app } from '../lib/app.svelte';
   import { count, day, size, t } from '../lib/i18n.svelte';
   import type { Backup } from '../lib/types';
+  import History from './History.svelte';
   import NoBackups from './NoBackups.svelte';
+  import Segmented from './Segmented.svelte';
 
+  let list = $state<'backups' | 'history'>('backups');
   const what = ({ sections, bytes, place }: Backup) =>
     [sections ? count('oneSection', 'sections', sections.length) : t('singleFile'), bytes ? size(bytes) : '', place].filter(Boolean).join(' · ');
 </script>
@@ -16,8 +19,13 @@
     </div>
     <button class={app.backups?.length === 0 ? 'primary' : 'plain'} disabled={!app.idle} onclick={app.lookElsewhere}>{t('lookElsewhere')}</button>
   </header>
-  <NoBackups />
-  {#if app.backups?.length}
+  <div class="bar">
+    <Segmented label={t('nav.backups')} value={list} options={(['backups', 'history'] as const).map((value) => ({ value, label: t(`list.${value}`) }))} onchange={(value) => (list = value)} />
+    <span class="small muted grow">{app.cleaned && list === 'backups' ? count('cleanedOne', 'cleanedMany', app.cleaned) : ''}</span>
+    {#if list === 'backups' && app.backups?.length}<button class="quiet" disabled={!app.idle} onclick={() => app.askClean()}>{t('clean')}</button>{/if}
+  </div>
+  {#if list === 'backups'}<NoBackups />{:else}<History />{/if}
+  {#if list === 'backups' && app.backups?.length}
     <ul class="card">
       {#each app.backups as one (one.id)}
         <li>
@@ -34,6 +42,7 @@
 </div>
 
 <style>
+  .bar { display: flex; align-items: center; gap: 14px; }
   ul { margin: 0; padding: 0; list-style: none; }
   li { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 16px; }
   b { color: var(--strong); }

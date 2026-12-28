@@ -36,6 +36,14 @@
           <Switch label={t('openWhenDone')} on={settings.openWhenDone} onchange={(openWhenDone) => app.change({ openWhenDone })} />
         </div>
         <div class="row">
+          <div class="grow"><div class="title">{t('notifyWhenDone')}</div><div class="small muted">{t('notifyWhenDoneText')}</div></div>
+          <Switch label={t('notifyWhenDone')} on={settings.notifyWhenDone} onchange={(notifyWhenDone) => app.change({ notifyWhenDone })} />
+        </div>
+        <div class="row">
+          <div class="grow"><div class="title">{t('skipRebuildable')}</div><div class="small muted">{t('skipRebuildableText')}</div></div>
+          <Switch label={t('skipRebuildable')} on={settings.skipRebuildable} onchange={app.skipRebuildable} />
+        </div>
+        <div class="row">
           <div class="grow"><div class="title">{t('access')}</div><div class="small muted">{t(app.access ? 'accessOn' : 'accessOff')}</div></div>
           {#if !app.access}<button class="plain" onclick={() => app.openPage('disk_access')}>{t('openSettings')}</button>{/if}
         </div>

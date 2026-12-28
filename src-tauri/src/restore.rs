@@ -1,8 +1,9 @@
 //! Brings a backup back. Each archive is read whole and checked before anything of the user moves.
 
-use crate::archive::{END, lock, read_complaints, trailing_zeros};
+use crate::archive::{END, literal, lock, read_complaints, trailing_zeros};
 use crate::backup::Tools;
 use crate::error::{AppError, Result};
+use crate::files::Listing;
 use crate::library::{BREWFILE, Catalog, Found, Kind, inner, items_of, name_of};
 use crate::place::Place;
 use crate::progress::{Progress, Report, Run, State, now};
@@ -27,6 +28,11 @@ const STAGE: &str = ".backup-vlv-restore-";
 const ORDER: [Id; 10] =
     [Id::Home, Id::Ssh, Id::Gpg, Id::Desktop, Id::Pictures, Id::Documents, Id::Music, Id::Sites, Id::Brave, Id::Claude];
 
+/// Own folders go before Brave.
+fn rank(id: Id) -> usize {
+    ORDER.iter().position(|one| *one == id).map_or(15, |position| position * 2)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -47,6 +53,25 @@ pub struct Plan<'a> {
     pub sections: Vec<Id>,
     pub mode: Mode,
     pub target: &'a Path,
+    /// Only these paths of the only section, and not all of it.
+    pub picks: Option<&'a [String]>,
+}
+
+/// A path inside the backup, and where it goes in the home folder.
+type Pair = (String, String);
+
+/// What a section has to put in its place.
+fn pairs(id: Id, picks: Option<&[String]>, is_full: bool) -> Vec<Pair> {
+    let Some(picks) = picks else {
+        return items_of(id).map(|(item, path)| (inner(id, item, is_full), path.to_owned())).collect();
+    };
+    let of = |pick: &String| {
+        items_of(id).find_map(|(item, path)| {
+            let rest = pick.strip_prefix(&inner(id, item, is_full))?;
+            (rest.is_empty() || rest.starts_with('/')).then(|| (pick.clone(), format!("{path}{rest}")))
+        })
+    };
+    picks.iter().filter_map(of).collect()
 }
 
 /// What a section would find in its place.
@@ -56,10 +81,11 @@ pub struct Existing {
     pub paths: Vec<String>,
 }
 
-pub fn existing(place: &Place, target: &Path, sections: &[Id]) -> Vec<Existing> {
+pub fn existing(place: &Place, target: &Path, sections: &[Id], picks: Option<&[String]>, is_full: bool) -> Vec<Existing> {
     let of = |id: &Id| Existing {
         id: *id,
-        paths: items_of(*id)
+        paths: pairs(*id, picks, is_full)
+            .into_iter()
             .map(|(_, path)| target.join(path))
             .filter(|path| path.symlink_metadata().is_ok())
             .map(|path| place.show(&path))
@@ -255,6 +281,35 @@ fn wait(child: &Mutex<Child>) -> std::io::Result<std::process::ExitStatus> {
     }
 }
 
+/// The names of everything that a section has.
+pub fn read_files(
+    backup: &Found,
+    catalog: Option<&Catalog>,
+    id: Id,
+    stop: &AtomicBool,
+    tell: &mut dyn FnMut(f64),
+) -> Result<Listing> {
+    let is_full = !matches!(backup.kind, Kind::Sections(_));
+    let source = match &backup.kind {
+        Kind::Sections(archives) => {
+            let found = archives.iter().find(|(one, ..)| *one == id);
+            Source::Archive(&found.ok_or_else(|| AppError::new("missing", ""))?.1)
+        }
+        Kind::Archive => Source::Archive(&backup.path),
+        Kind::Folder => Source::Folder(&backup.path, members(id, catalog)),
+    };
+    let mut listing = Listing::new(&backup.id, id, items_of(id).map(|(item, _)| inner(id, item, is_full)).collect());
+    pump(&source, None, stop, &mut |line| listing.add(line), &mut |part, _| tell(part))?;
+    Ok(listing)
+}
+
+/// The items of a section in a backup that has everything together.
+fn members(id: Id, catalog: Option<&Catalog>) -> Vec<String> {
+    let Some(catalog) = catalog else { return Vec::new() };
+    let here = items_of(id).filter(|(item, _)| catalog.items.contains(&(id, *item)));
+    here.map(|(item, _)| format!("{}/{}", catalog.top, inner(id, item, true))).collect()
+}
+
 /// Finds out what a backup with everything in one archive has. It reads it whole.
 pub fn read_catalog(backup: &Found, stop: &AtomicBool, tell: &mut dyn FnMut(f64)) -> Result<Catalog> {
     let mut catalog = Catalog::default();
@@ -285,7 +340,8 @@ struct Unit<'a> {
 
 pub fn run(plan: &Plan, stop: &AtomicBool, tell: &mut dyn FnMut(&Progress)) -> Result<Report> {
     let started = now();
-    let chosen: Vec<Id> = ORDER.into_iter().filter(|id| plan.sections.contains(id)).collect();
+    let mut chosen = plan.sections.clone();
+    chosen.sort_by_key(|id| rank(*id));
     let units: Vec<Unit> = match &plan.backup.kind {
         Kind::Sections(archives) => {
             let find = |(index, id): (usize, &Id)| {
@@ -374,7 +430,9 @@ fn blocked(plan: &Plan, id: Id) -> Option<&'static str> {
         return None;
     }
     let holds = |path: &str| plan.target.join(path).canonicalize().is_ok_and(|path| plan.backup.path.starts_with(path));
-    if plan.mode == Mode::Replace && items_of(id).any(|(_, path)| holds(path)) {
+    if plan.mode == Mode::Replace
+        && pairs(id, plan.picks, !matches!(plan.backup.kind, Kind::Sections(_))).iter().any(|(_, path)| holds(path))
+    {
         // Replacing it would move the backup while it is read.
         return Some("holds_backup");
     }
@@ -434,15 +492,16 @@ fn bring(
 
     // Of a big archive, only what was chosen.
     let mut members = Vec::new();
-    if let (true, Some(catalog)) = (is_full, plan.catalog) {
-        for index in left {
-            let id = chosen[*index];
-            let here = items_of(id).filter(|(item, _)| catalog.items.contains(&(id, *item)));
-            members.extend(here.map(|(item, _)| format!("{}/{}", catalog.top, inner(id, item, true))));
-        }
+    let mut only_these = Vec::new();
+    if is_full {
+        members.extend(left.iter().flat_map(|index| self::members(chosen[*index], plan.catalog)));
         if members.is_empty() {
             return Err(AppError::new("missing", ""));
         }
+    }
+    if let Some(picks) = plan.picks {
+        // Whatever the folder of the archive is called.
+        only_these.extend(picks.iter().map(|pick| format!("*/{}", literal(pick))));
     }
     let source = match unit.source {
         Some(path) => Source::Archive(path),
@@ -461,7 +520,9 @@ fn bring(
     let count = left.len() as f64;
     let complaints = pump(
         &source,
-        stage.as_ref().map(|stage| (stage.0.as_path(), members.as_slice())),
+        stage
+            .as_ref()
+            .map(|stage| (stage.0.as_path(), if plan.picks.is_some() { only_these.as_slice() } else { members.as_slice() })),
         stop,
         &mut |line| catalog.add(line, only),
         &mut |part, bytes| {
@@ -523,8 +584,8 @@ fn put_section(
     outcome: &mut crate::progress::Outcome,
 ) -> Result<bool> {
     let (mut found, mut brewfile) = (false, false);
-    for (item, path) in items_of(id) {
-        let new = top.join(inner(id, item, is_full));
+    for (item, path) in pairs(id, plan.picks, is_full) {
+        let new = top.join(&item);
         if new.symlink_metadata().is_err() {
             continue;
         }
@@ -533,7 +594,7 @@ fn put_section(
         if matches!(id, Id::Ssh | Id::Gpg) {
             putting::protect(&new);
         }
-        let at = plan.target.join(path);
+        let at = plan.target.join(&path);
         let old = if plan.mode == Mode::Merge {
             let merged = putting::merge(&new, &at, stamp)?;
             outcome.note(merged.stayed.iter().map(|path| plan.place.show(path)).collect());
@@ -543,6 +604,12 @@ fn put_section(
         };
         outcome.kept.extend(old.map(|path| plan.place.show(&path)));
         brewfile |= item == BREWFILE;
+    }
+    if matches!(id, Id::Ssh | Id::Gpg) && plan.picks.is_some() {
+        // The folder could be new.
+        for (_, path) in items_of(id) {
+            putting::close(&plan.target.join(path));
+        }
     }
     if found { Ok(brewfile) } else { Err(AppError::new("missing", "")) }
 }

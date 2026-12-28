@@ -34,6 +34,8 @@ pub struct Open {
 pub struct Tools {
     pub open: fn(&Place) -> Open,
     pub brew: Option<PathBuf>,
+    /// Moves to the Trash.
+    pub trash: fn(&Place, &Path) -> Result<()>,
     /// This app. `None` in development, where it is not packaged.
     pub app: Option<PathBuf>,
 }
@@ -184,8 +186,14 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
         return Err(AppError::new("missing", ""));
     }
 
+    let inside = |path: &PathBuf| {
+        let find = |(from, to): &(&str, &str)| Some(format!("{top}/{to}/{}", path.strip_prefix(home.join(from)).ok()?.to_str()?));
+        // The list has one per line.
+        section.items.iter().find_map(find).filter(|path| !path.contains('\n'))
+    };
+    let left_out: Vec<_> = size.rebuildable.iter().filter_map(inside).collect();
     let output = folder.join(format!("{top}.tar.gz"));
-    let job = Job { stage: &stage, members: &members, excluded: section.excluded, output: &output };
+    let job = Job { stage: &stage, members: &members, excluded: section.excluded, left_out: &left_out, output: &output };
     let (packed_before, packing_before, begun) = (run.moved, run.moving, Instant::now());
     let packed = archive::pack(&job, stop, &mut |step, bytes| match step {
         Step::Packing => {
@@ -203,6 +211,7 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
 
     let outcome = &mut run.outcomes[index];
     outcome.archived = packed.archived;
+    outcome.left_out = left_out.len();
     let notes = notes(plan.place, size, packed.complaints);
     outcome.note(notes);
     let clean = outcome.note_count == 0 && !outcome.no_brewfile;

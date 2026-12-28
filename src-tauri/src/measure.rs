@@ -17,10 +17,14 @@ pub struct Size {
     /// tar only gives the name of a file that it cannot read, and says nothing of a folder.
     pub unreadable: Vec<PathBuf>,
     pub sockets: usize,
+    /// What the user chose to leave out because it can be built again.
+    pub rebuildable: Vec<PathBuf>,
+    /// Whether it was measured without that.
+    pub skips: bool,
 }
 
-pub fn measure(home: &Path, section: &Section, stop: &AtomicBool) -> Size {
-    let mut size = Size::default();
+pub fn measure(home: &Path, section: &Section, skips: bool, stop: &AtomicBool) -> Size {
+    let mut size = Size { skips, ..Size::default() };
     let mut seen = HashSet::new();
     for (from, _) in section.items {
         let root = home.join(from);
@@ -49,7 +53,9 @@ pub fn measure(home: &Path, section: &Section, stop: &AtomicBool) -> Size {
                 if section.leaves_out(&path) {
                     continue;
                 }
-                if about.is_dir() {
+                if skips && about.is_dir() && section.can_be_rebuilt(&path) {
+                    size.rebuildable.push(path);
+                } else if about.is_dir() {
                     folders.push(path);
                 } else if about.nlink() > 1 && !seen.insert((about.dev(), about.ino())) || about.is_symlink() {
                     size.add(0);

@@ -201,6 +201,13 @@ pub fn protect(path: &Path) {
     }
 }
 
+/// Only its owner enters.
+pub fn close(folder: &Path) {
+    if is_folder(folder) {
+        let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 /// Removes the protection of macOS from an unpacked folder, or it could not be moved.
 pub fn free(path: &Path) {
     let _ = Command::new("/bin/chmod").arg("-N").arg(path).output();

@@ -1,13 +1,13 @@
 //! How a backup or a restoration is going, section by section.
 
 use crate::sections::Id;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const MOST_NOTES: usize = 200;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Waiting,
@@ -51,6 +51,8 @@ pub struct Outcome {
     pub no_brewfile: bool,
     /// Where the restoration left what was there before.
     pub kept: Vec<String>,
+    /// Folders that stayed out because they can be built again.
+    pub left_out: usize,
 }
 
 impl Outcome {
@@ -130,6 +132,7 @@ impl<'a> Run<'a> {
                     note_count: 0,
                     no_brewfile: false,
                     kept: Vec::new(),
+                    left_out: 0,
                 };
                 // Even an empty section takes a moment.
                 (outcome, weight.max(1 << 16))

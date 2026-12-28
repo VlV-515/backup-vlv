@@ -2,7 +2,7 @@
 
 use crate::error::{AppError, Result};
 use crate::place::Place;
-use crate::sections::SECTIONS;
+use crate::sections::Section;
 use serde::{Deserialize, Serialize};
 use std::ffi::c_char;
 use std::path::{Path, PathBuf};
@@ -70,9 +70,9 @@ fn address(format: &str, from: &str) -> Option<String> {
 }
 
 /// Checks a folder that the user chose.
-pub fn choose(place: &Place, folder: &Path) -> Result<Destination> {
+pub fn choose(place: &Place, folder: &Path, sections: &[&Section]) -> Result<Destination> {
     let path = folder.canonicalize()?;
-    check_outside(place, &path)?;
+    check_outside(place, &path, sections)?;
     let disk = disk_of(&path)?;
     // Deleted right away. Some disks can only be read, such as those of Windows.
     tempfile::Builder::new().prefix(".backup-vlv-").tempfile_in(&path).map_err(|e| AppError::new("read_only", e.to_string()))?;
@@ -85,9 +85,9 @@ pub fn choose(place: &Place, folder: &Path) -> Result<Destination> {
 }
 
 /// A backup inside a folder that is backed up would contain itself.
-pub fn check_outside(place: &Place, path: &Path) -> Result<()> {
+pub fn check_outside(place: &Place, path: &Path, sections: &[&Section]) -> Result<()> {
     let sources =
-        SECTIONS.iter().flat_map(|section| section.items).filter_map(|(from, _)| place.home.join(from).canonicalize().ok());
+        sections.iter().flat_map(|section| section.items).filter_map(|(from, _)| place.home.join(from).canonicalize().ok());
     match sources.into_iter().find(|source| path.starts_with(source)) {
         Some(source) => Err(AppError::new("inside_source", place.show(&source))),
         None => Ok(()),
@@ -129,8 +129,9 @@ mod tests {
             std::fs::create_dir_all(home.path().join(folder)).unwrap();
         }
         let place = Place::fictional(home.path()).unwrap();
-        assert_eq!(choose(&place, &place.home.join("Documents/old")).unwrap_err().code, "inside_source");
-        let good = choose(&place, &place.home.join("Backups")).unwrap();
+        let sections: Vec<_> = crate::sections::SECTIONS.iter().collect();
+        assert_eq!(choose(&place, &place.home.join("Documents/old"), &sections).unwrap_err().code, "inside_source");
+        let good = choose(&place, &place.home.join("Backups"), &sections).unwrap();
         assert!(good.is_connected());
         assert_eq!(good.view(&place).name, "~/Backups");
         assert_eq!(std::fs::read_dir(&good.path).unwrap().count(), 0);

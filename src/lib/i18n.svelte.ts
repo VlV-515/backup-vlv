@@ -1,9 +1,13 @@
+import type { Known, Section } from './types';
+
 /** Interface texts: `key: [English, Spanish]`. */
 export const messages = {
   'nav.backup': ['Back up', 'Respaldar'],
   'nav.restore': ['Restore', 'Restaurar'],
   'nav.backups': ['My backups', 'Mis respaldos'],
   'nav.settings': ['Settings', 'Ajustes'],
+
+  appName: ['Backup vlv', 'Backup vlv'],
 
   'section.claude': ['Claude', 'Claude'],
   'about.claude': ['Settings and conversations', 'Ajustes y conversaciones'],
@@ -25,6 +29,12 @@ export const messages = {
   'about.sites': ['Your projects', 'Tus proyectos'],
   'section.home': ['Configuration', 'Configuración'],
   'about.home': ['Terminal, Git, .config and Homebrew list', 'Terminal, Git, .config y lista de Homebrew'],
+
+  addFolder: ['Add a folder', 'Agregar carpeta'],
+  addFolderText: ['Another one of your home folder', 'Otra de tu carpeta de inicio'],
+  removeFolder: ['Remove from the list. The folder stays', 'Quitar de la lista. La carpeta se queda'],
+  leftOutOne: ['1 folder left out, node_modules or target', '1 carpeta fuera, node_modules o target'],
+  leftOutMany: ['{count} folders left out, node_modules or target', '{count} carpetas fuera, node_modules o target'],
 
   toBackUp: ['{size} to back up', '{size} por respaldar'],
   nothingSelected: ['Nothing selected', 'Nada seleccionado'],
@@ -72,6 +82,39 @@ export const messages = {
   oneFileText: ['It has to be read whole to know what it has. It can take a few minutes.', 'Hay que leerlo completo para saber qué trae. Puede tardar unos minutos.'],
   readIt: ['Read it', 'Leerlo'],
   readingIt: ['Reading… {percent} %', 'Leyendo… {percent} %'],
+
+  chooseFiles: ['Choose files', 'Elegir archivos'],
+  filesOf: ['Files of {name}', 'Archivos de {name}'],
+  filesOne: ['1 chosen', '1 elegido'],
+  filesMany: ['{count} chosen', '{count} elegidos'],
+  noFiles: ['Check files or folders', 'Marca archivos o carpetas'],
+  search: ['Search by name', 'Buscar por nombre'],
+  nothingFound: ['Nothing has that name', 'Nada tiene ese nombre'],
+  emptyFolder: ['This folder is empty', 'Esta carpeta está vacía'],
+  openFolderOf: ['Open {name}', 'Abrir {name}'],
+  confirmFilesOne: ['Restore 1 item?', '¿Restaurar 1 elemento?'],
+  confirmFilesMany: ['Restore {count} items?', '¿Restaurar {count} elementos?'],
+
+  'list.backups': ['Backups', 'Respaldos'],
+  'list.history': ['History', 'Historial'],
+  noHistory: ['What the app does from now on appears here.', 'Aquí aparece lo que haga la app desde ahora.'],
+  'past.backup': ['Backup', 'Respaldo'],
+  'past.restore': ['Restoration', 'Restauración'],
+  'past.check': ['Check', 'Revisión'],
+  'past.whole': ['Complete', 'Completo'],
+  'past.notes': ['With notes', 'Con avisos'],
+  'past.partial': ['Something was missing', 'Faltó algo'],
+  'past.cancelled': ['Cancelled', 'Cancelado'],
+  'past.nothing': ['Nothing was done', 'No se hizo nada'],
+
+  clean: ['Clean up…', 'Limpiar…'],
+  cleanTitle: ['Clean up old backups', 'Limpiar respaldos viejos'],
+  cleanKeep: ['Copies to keep of each section', 'Copias que se quedan de cada sección'],
+  cleanText: ['These are no longer needed for that. They go to the Trash, {size} in total:', 'Estos ya no hacen falta para eso. Se van a la Papelera, {size} en total:'],
+  cleanNothing: ['There is nothing to clean: every backup is needed for that.', 'No hay nada que limpiar: todos hacen falta para eso.'],
+  toTrash: ['Move to the Trash', 'Mover a la Papelera'],
+  cleanedOne: ['1 backup is in the Trash. The space is free when you empty it.', '1 respaldo está en la Papelera. El espacio se libera al vaciarla.'],
+  cleanedMany: ['{count} backups are in the Trash. The space is free when you empty it.', '{count} respaldos están en la Papelera. El espacio se libera al vaciarla.'],
 
   backupsOne: ['1 backup', '1 respaldo'],
   backupsMany: ['{count} backups', '{count} respaldos'],
@@ -181,6 +224,10 @@ export const messages = {
   'theme.light': ['Light', 'Claro'],
   openWhenDone: ['Open the folder at the end', 'Abrir la carpeta al terminar'],
   openWhenDoneText: ['Shows the finished backup in Finder.', 'Muestra el respaldo terminado en Finder.'],
+  notifyWhenDone: ['Tell me when it ends', 'Avisarme al terminar'],
+  notifyWhenDoneText: ['A notification, only if you are in another app.', 'Una notificación, solo si estás en otra app.'],
+  skipRebuildable: ['Leave out what can be built again', 'Dejar fuera lo que se puede regenerar'],
+  skipRebuildableText: ['The node_modules and target folders of your projects.', 'Las carpetas node_modules y target de tus proyectos.'],
   access: ['Full Disk Access', 'Acceso total al disco'],
   accessOn: ['Allowed. The backup can read all your folders.', 'Permitido. El respaldo puede leer todas tus carpetas.'],
   accessOff: ['Not allowed. The backup could be missing files.', 'Sin permiso. Al respaldo le podrían faltar archivos.'],
@@ -217,6 +264,11 @@ export const messages = {
   'error.tar': ['macOS could not pack it', 'macOS no pudo empaquetarla'],
   'error.brave_open': ['Brave was open', 'Brave estaba abierto'],
   'error.missing': ['It is no longer there', 'Ya no está'],
+  'error.no_trash': ['That disk has no Trash, so nothing was deleted. Use Show and delete it in Finder', 'Ese disco no tiene Papelera, así que no se borró nada. Usa Mostrar y bórralo en Finder'],
+  'error.outside_home': ['Choose a folder inside your home folder', 'Elige una carpeta dentro de tu carpeta de inicio'],
+  'error.already_saved': ['That folder is already in the list, or has one that is', 'Esa carpeta ya está en la lista o contiene una que ya está'],
+  'error.holds_destination': ['Your backups are saved in that folder', 'En esa carpeta se guardan tus respaldos'],
+  'error.bad_name': ['That name cannot be used for a file. Rename the folder', 'Ese nombre no sirve para un archivo. Cambia el nombre de la carpeta'],
   'error.claude_open': ['Claude was open', 'Claude estaba abierto'],
   'error.damaged': ['The file of the backup is damaged', 'El archivo del respaldo está dañado'],
   'error.holds_backup': ['The backup is inside that folder. Move it somewhere else, or merge', 'El respaldo está dentro de esa carpeta. Muévelo a otro lugar o usa Mezclar'],
@@ -238,6 +290,10 @@ export function t(key: Key, values: Record<string, string | number> = {}): strin
   const text = messages[key][language.current === 'es' ? 1 : 0];
   return text.replace(/\{(\w+)\}/g, (hole, name) => String(values[name] ?? hole));
 }
+
+/** How to call a section, and what it is. An own folder is its name and its path. */
+export const nameOf = (id: Section) => (id.startsWith('own:') ? id.slice(id.lastIndexOf('/') + 1 || 4) : t(`section.${id as Known}`));
+export const aboutOf = (id: Section) => (id.startsWith('own:') ? `~/${id.slice(4)}` : t(`about.${id as Known}`));
 
 /** Picks the text for one or for several. */
 export const count = (one: Key, many: Key, amount: number) => t(amount === 1 ? one : many, { count: amount });
@@ -266,6 +322,9 @@ export function duration(seconds: number): string {
 /** The hour of a Unix time, on this Mac. */
 export const clock = (time: number) =>
   new Intl.DateTimeFormat(language.current === 'es' ? 'es-MX' : 'en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(time * 1000));
+
+/** The day of a Unix time, in words. */
+export const moment = (time: number) => day(new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(time * 1000)));
 
 /** `2026-12-27` in words. */
 export const day = (date: string) =>

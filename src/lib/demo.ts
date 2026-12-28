@@ -1,10 +1,13 @@
 /** Fictional answers for `npm run dev`. The address changes them: see docs/commands.md. */
 import type { Api } from './api';
-import type { Backup, Destination, Measured, Outcome, Progress, Section, Settings, State } from './types';
+import type { Backup, Destination, Entry, Known, Past, Measured, Outcome, Progress, Section, Settings, State } from './types';
 
-const sizes: Record<Section, number> = {
+const known: Record<Known, number> = {
   claude: 3.4e9, ssh: 9e3, gpg: 0, desktop: 0.9e9, brave: 1.1e9, pictures: 4.1e9, documents: 3.8e9, music: 0.7e9, sites: 17.2e9, home: 40e6,
 };
+
+const own: Section = 'own:Work/Client videos';
+const sizes: Record<Section, number> = { ...known, [own]: 6.2e9 };
 
 export function demo(): Api {
   const query = new URLSearchParams(globalThis.location?.search ?? '');
@@ -14,11 +17,13 @@ export function demo(): Api {
     theme: (query.get('theme') as Settings['theme'] | null) ?? 'dark',
     unchecked: [],
     openWhenDone: true,
+    notifyWhenDone: true,
+    skipRebuildable: false,
     welcomed: !has('access'),
   };
   let broken = has('broken');
   const open = { brave: has('brave'), claude: has('claude'), claudeCode: has('claude') };
-  const blank = { archived: 0, files: 0, reason: null, detail: '', notes: [], noteCount: 0, noBrewfile: false, kept: [] };
+  const blank = { archived: 0, files: 0, reason: null, detail: '', notes: [], noteCount: 0, noBrewfile: false, kept: [], leftOut: 0 };
   let stopped = false;
   let lastBackup: number | null = has('first') ? null : Date.now() / 1000 - 12 * 86_400;
   const spanish = settings.language === 'es';
@@ -28,7 +33,7 @@ export function demo(): Api {
   let progress = (_: Progress) => {};
   let reading = (_: number) => {};
   const wait = (time: number) => new Promise((done) => setTimeout(done, time));
-  const sections = (Object.keys(sizes) as Section[]).filter((id) => sizes[id]);
+  let sections = (Object.keys(sizes) as Section[]).filter((id) => sizes[id] && (id !== own || has('own')));
   const parts = (ids: Section[]) => ids.map((id) => ({ id, bytes: sizes[id] * 0.69 }));
   const total = (list: Section[]) => list.reduce((sum, id) => sum + sizes[id] * 0.69, 0);
   const few: Section[] = ['ssh', 'home'];
@@ -39,6 +44,18 @@ export function demo(): Api {
   ];
   if (has('full')) backups = backups.slice(1);
   if (has('single')) backups = backups.slice(-1);
+  const past = (job: Past['job'], days: number, ...states: State[]): Past => ({ job, started: Date.now() / 1000 - days * 86_400 - 952, ended: Date.now() / 1000 - days * 86_400, archived: 21.6e9, folder: states[0] === 'failed' ? null : job === 'restore' ? '~' : nas.name, sections: states.map((state, index) => ({ id: sections[index], state })) });
+  const tree: Record<string, string[]> = { '': ['orbit-notes/', 'pixel-garden/', 'ideas.md'], 'orbit-notes': ['src/', 'package.json', 'readme.md'], 'orbit-notes/src': ['main.ts', 'canción.ts'], 'pixel-garden': [] };
+  const names = Object.entries(tree).flatMap(([inside, all]) => all.map((name) => ({ inside, name: name.replace('/', ''), folder: name.endsWith('/') })));
+  const entries: Entry[] = names.map((one, index) => ({ ...one, index }));
+  const read = async () => {
+    stopped = false;
+    for (let part = 0; part < 1; part += 0.1) {
+      if (stopped) throw { code: 'stopped', detail: '' };
+      reading(part);
+      await wait(100);
+    }
+  };
   const load = async () => {
     if (broken) throw { code: 'settings', detail: 'expected value at line 1 column 1' };
     return { settings: { ...settings }, sections, lastBackup };
@@ -75,8 +92,26 @@ export function demo(): Api {
     },
     showBackup: async () => {},
     chooseTarget: async () => '~/Desktop/restored',
-    existing: async (ids, elsewhere) => (elsewhere ? [] : ids.map((id) => ({ id, paths: id === 'home' ? ['~/.zshrc', '~/.gitconfig', '~/.config'] : [`~/${id === 'ssh' ? '.ssh' : id === 'claude' ? '.claude' : id[0].toUpperCase() + id.slice(1)}`] }))),
-    restore: async (_, ids, mode, elsewhere) => {
+    existing: async (_, ids, picks, elsewhere) => (elsewhere ? [] : picks ? [{ id: 'sites', paths: picks.map((index) => `~/Sites/${[entries[index].inside, entries[index].name].filter(Boolean).join('/')}`) }] : ids.map((id) => ({ id, paths: id === 'home' ? ['~/.zshrc', '~/.gitconfig', '~/.config'] : [`~/${id === 'ssh' ? '.ssh' : id === 'claude' ? '.claude' : id[0].toUpperCase() + id.slice(1)}`] }))),
+    openFiles: async () => (await read(), { entries: entries.filter((one) => !one.inside), more: 0 }),
+    browse: async (folder, words) => {
+      const at = folder === null ? '' : [entries[folder].inside, entries[folder].name].filter(Boolean).join('/');
+      return { entries: entries.filter((one) => (words ? one.name.normalize('NFD').includes(words) : one.inside === at)), more: 0 };
+    },
+    closeFiles: async () => {},
+    history: async () => (has('first') ? [] : [past('restore', 2, 'restored'), past('backup', 12, 'verified', 'verified', 'verified'), past('check', 40, 'good', 'failed'), past('backup', 41, 'verified', 'cancelled'), past('backup', 90, 'failed')]),
+    oldBackups: async (keep) => (keep < 3 ? backups.filter((one) => one.sections).slice(1) : []),
+    cleanBackups: async (_, ids) => {
+      if (has('notrash')) return { moved: 0, failed: { code: 'no_trash', detail: '' } };
+      backups = backups.filter((one) => !ids.includes(one.id));
+      return { moved: ids.length, failed: null };
+    },
+    addFolder: async () => ((sections = [...sections.filter((id) => id !== own), own]), load()),
+    removeFolder: async (id) => ((sections = sections.filter((one) => one !== id)), load()),
+    askToNotify: async () => {},
+    notify: async () => {},
+    restore: async (_, all, picks, mode, elsewhere) => {
+      const ids: Section[] = picks ? ['sites'] : all;
       stopped = false;
       const started = Date.now() / 1000;
       const list: Outcome[] = ids.map((id) => ({ ...blank, id, state: 'waiting' }));
@@ -132,7 +167,7 @@ export function demo(): Api {
         if (stopped) end(one, 'cancelled');
         else if (has('failure') && one.id === 'documents') { end(one, 'failed', 'disconnected'); gone = true; }
         else if (has('notes') && one.id === 'sites') Object.assign(one, { state: 'warned', archived: sizes.sites * 0.69, noteCount: 2, notes: ['~/Sites/orbit/db/data', '~/Sites/orbit/.env.local'] });
-        else Object.assign(one, { state: 'verified', archived: sizes[one.id] * 0.69 });
+        else Object.assign(one, { state: 'verified', archived: sizes[one.id] * 0.69, leftOut: settings.skipRebuildable && one.id === 'sites' ? 14 : 0 });
       }
       const saved = list.filter((one) => one.archived);
       if (saved.length && !list.some((one) => one.state === 'failed' || one.state === 'cancelled')) lastBackup = Date.now() / 1000;

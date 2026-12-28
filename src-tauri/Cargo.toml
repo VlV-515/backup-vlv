@@ -1,6 +1,6 @@
 [package]
 name = "backup-vlv"
-version = "0.2.0"
+version = "0.3.0"
 description = "Free, open source backups for macOS, when you want them"
 authors = ["VlV"]
 license = "MIT"
@@ -33,6 +33,9 @@ tempfile = "3"
 # Whether Brave is open, and asking it to quit. Tauri already uses both.
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
+# Says that the backup ended. Already here because of Tauri.
+objc2-user-notifications = "0.3"
+block2 = "0.6"
 
 [profile.release]
 lto = true

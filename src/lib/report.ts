@@ -15,7 +15,7 @@ export function stateText(one: Outcome, job: Job, part = 0): string {
   return t(`state.${one.state}` as Key, { percent: Math.floor(part * 100), size: size(one.archived) });
 }
 
-export function ending({ sections, folder }: Report): Ending {
+export function ending({ sections, folder }: { sections: { state: State }[]; folder: string | null }): Ending {
   const has = (state: string) => sections.some((one) => one.state === state);
   if (has('cancelled')) return 'cancelled';
   if (!folder) return 'nothing';

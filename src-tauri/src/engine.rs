@@ -3,6 +3,8 @@
 use crate::backup::{self, Open, Plan, Tools};
 use crate::destination::{self, DestinationView};
 use crate::error::{AppError, Result};
+use crate::files::{Listing, Page};
+use crate::history::{self, Event, Job};
 use crate::library::{self, BackupView, Catalog, Found, Kind, Part};
 use crate::macos::Awake;
 use crate::measure::{Size, measure};
@@ -33,6 +35,15 @@ pub struct Engine {
     catalogs: Mutex<HashMap<String, Catalog>>,
     /// Where to restore, if not in the home folder.
     target: Mutex<Option<PathBuf>>,
+    /// The files of the section where the user is choosing.
+    listing: Mutex<Option<Listing>>,
+}
+
+#[derive(Serialize)]
+pub struct Cleaned {
+    pub moved: usize,
+    /// Why it did not go on.
+    pub failed: Option<AppError>,
 }
 
 #[derive(Serialize)]
@@ -79,6 +90,7 @@ impl Engine {
             found: Mutex::default(),
             catalogs: Mutex::default(),
             target: Mutex::default(),
+            listing: Mutex::default(),
         }
     }
 
@@ -97,7 +109,47 @@ impl Engine {
 
     fn sections_here(&self) -> impl Iterator<Item = &'static Section> {
         let has_brew = self.tools.brew.is_some();
-        SECTIONS.iter().filter(move |section| section.is_here(&self.place.home) || section.id == Id::Home && has_brew)
+        // The folders that the user added always appear, or nobody could remove them.
+        SECTIONS
+            .iter()
+            .filter(move |section| section.is_here(&self.place.home) || section.id == Id::Home && has_brew)
+            .chain(self.folders())
+    }
+
+    fn folders(&self) -> Vec<&'static Section> {
+        self.settings().map(|settings| settings.folders).unwrap_or_default().into_iter().map(Id::section).collect()
+    }
+
+    /// Everything that could be saved, whether it is here or not.
+    fn known(&self) -> Vec<&'static Section> {
+        SECTIONS.iter().chain(self.folders()).collect()
+    }
+
+    /// Adds a folder of the home folder as another section.
+    pub fn add_folder(&self, folder: &Path) -> Result<Snapshot> {
+        let folder = folder.canonicalize()?;
+        let outside = || AppError::new("outside_home", self.place.show(&folder));
+        let path = folder.strip_prefix(&self.place.home).ok().filter(|path| !path.as_os_str().is_empty()).ok_or_else(outside)?;
+        let overlaps = |item: &str| path.starts_with(item) || Path::new(item).starts_with(path);
+        let same = self.known().into_iter().find(|section| section.items.iter().any(|(from, _)| overlaps(from)));
+        if same.is_some() {
+            return Err(AppError::new("already_saved", self.place.show(&folder)));
+        }
+        if self.settings()?.destination.is_some_and(|destination| destination.path.starts_with(&folder)) {
+            return Err(AppError::new("holds_destination", ""));
+        }
+        let id = path.to_str().and_then(Id::own).ok_or_else(|| AppError::new("bad_name", ""))?;
+        self.change(|settings| settings.folders.push(id))?;
+        self.snapshot()
+    }
+
+    /// Only from the list: the folder and its backups stay.
+    pub fn remove_folder(&self, id: Id) -> Result<Snapshot> {
+        self.change(|settings| {
+            settings.folders.retain(|one| *one != id);
+            settings.preferences.unchecked.retain(|one| *one != id);
+        })?;
+        self.snapshot()
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -125,7 +177,7 @@ impl Engine {
     }
 
     pub fn choose_destination(&self, folder: &Path) -> Result<Option<DestinationView>> {
-        let chosen = destination::choose(&self.place, folder)?;
+        let chosen = destination::choose(&self.place, folder, &self.known())?;
         self.change(|settings| settings.destination = Some(chosen))?;
         self.destination()
     }
@@ -135,6 +187,11 @@ impl Engine {
         Ok(self.settings()?.destination.and_then(|destination| destination.address))
     }
 
+    /// A fictional home does not bother the user, unless a test wants to see it.
+    pub fn can_notify(&self) -> bool {
+        self.tools.app.is_some() && (!self.place.fictional || std::env::var_os("BACKUP_NOTIFY").is_some())
+    }
+
     pub fn open(&self) -> Open {
         (self.tools.open)(&self.place)
     }
@@ -142,17 +199,22 @@ impl Engine {
     /// Measures every section at the same time, and tells each one as soon as it is ready.
     pub fn measure(&self, tell: &(dyn Fn(Measured) + Sync)) {
         let never = AtomicBool::new(false);
+        let skips = self.skips();
         std::thread::scope(|scope| {
             for section in self.sections_here() {
                 let never = &never;
                 scope.spawn(move || {
-                    let size = measure(&self.place.home, section, never);
+                    let size = measure(&self.place.home, section, skips, never);
                     let measured = Measured { id: section.id, bytes: size.bytes, denied: size.denied };
                     lock(&self.sizes).insert(section.id, size);
                     tell(measured);
                 });
             }
         });
+    }
+
+    fn skips(&self) -> bool {
+        self.settings().is_ok_and(|settings| settings.preferences.skip_rebuildable)
     }
 
     pub fn is_running(&self) -> bool {
@@ -187,19 +249,22 @@ impl Engine {
         if !destination.is_connected() {
             return Err(AppError::new("disconnected", ""));
         }
-        destination::check_outside(&self.place, &destination.path)?;
+        destination::check_outside(&self.place, &destination.path, &self.known())?;
         let chosen: Vec<_> = self.sections_here().filter(|section| ids.contains(&section.id)).collect();
         if chosen.is_empty() {
             return Err(AppError::new("nothing", ""));
         }
         let _awake = Awake::new();
-        let known = lock(&self.sizes).clone();
-        let size_of =
-            |section: &Section| known.get(&section.id).cloned().unwrap_or_else(|| measure(&self.place.home, section, &self.stop));
+        let (known, skips) = (lock(&self.sizes).clone(), self.skips());
+        let size_of = |section: &Section| {
+            let measured = known.get(&section.id).filter(|size| size.skips == skips).cloned();
+            measured.unwrap_or_else(|| measure(&self.place.home, section, skips, &self.stop))
+        };
         let sections = chosen.into_iter().map(|section| (section, size_of(section))).collect();
         let plan = Plan { place: &self.place, tools: &self.tools, destination: &destination, sections, stamp: backup::stamp()? };
         let report = backup::run(&plan, &self.stop, tell)?;
         *lock(&self.last) = report.path.clone();
+        history::add(&self.place, Job::Backup, &report);
         if report.is_whole() {
             // The backup is good even if this cannot be remembered.
             let _ = self.change(|settings| settings.last_backup = Some(report.ended));
@@ -294,15 +359,87 @@ impl Engine {
         lock(&self.target).clone().filter(|folder| folder.is_dir()).ok_or_else(|| AppError::new("no_target", ""))
     }
 
-    pub fn existing(&self, ids: &[Id], elsewhere: bool) -> Result<Vec<Existing>> {
-        Ok(restore::existing(&self.place, &self.target(elsewhere)?, ids))
+    /// `picks` are some files of the section that is open, instead of all of `ids`.
+    pub fn existing(&self, id: &str, ids: &[Id], picks: Option<&[usize]>, elsewhere: bool) -> Result<Vec<Existing>> {
+        let backup = self.backup(id)?;
+        let (section, paths) = self.picked(&backup, picks)?.unzip();
+        let is_full = !matches!(backup.kind, Kind::Sections(_));
+        let ids = section.map_or_else(|| ids.to_vec(), |section| vec![section]);
+        Ok(restore::existing(&self.place, &self.target(elsewhere)?, &ids, paths.as_deref(), is_full))
     }
 
-    pub fn restore(&self, id: &str, ids: &[Id], mode: Mode, elsewhere: bool, tell: &mut dyn FnMut(&Progress)) -> Result<Report> {
+    fn picked(&self, backup: &Found, picks: Option<&[usize]>) -> Result<Option<(Id, Vec<String>)>> {
+        let Some(picks) = picks else { return Ok(None) };
+        let listing = lock(&self.listing);
+        let listing =
+            listing.as_ref().filter(|listing| listing.backup == backup.id).ok_or_else(|| AppError::new("unread", ""))?;
+        let paths = listing.chosen(picks);
+        if paths.is_empty() { Err(AppError::new("nothing", "")) } else { Ok(Some((listing.section, paths))) }
+    }
+
+    /// Reads the names of what a section has, to choose some.
+    pub fn open_files(&self, id: &str, section: Id, tell: &mut dyn FnMut(f64)) -> Result<Page> {
+        let backup = self.backup(id)?;
+        let _busy = self.begin()?;
+        let _awake = Awake::new();
+        let catalog = lock(&self.catalogs).get(id).cloned();
+        let listing = restore::read_files(&backup, catalog.as_ref(), section, &self.stop, tell)?;
+        let page = listing.browse(None);
+        *lock(&self.listing) = Some(listing);
+        Ok(page)
+    }
+
+    pub fn browse(&self, folder: Option<usize>, words: &str) -> Result<Page> {
+        let listing = lock(&self.listing);
+        let listing = listing.as_ref().ok_or_else(|| AppError::new("unread", ""))?;
+        Ok(if words.trim().is_empty() { listing.browse(folder) } else { listing.search(words.trim()) })
+    }
+
+    /// The list can be long.
+    pub fn close_files(&self) {
+        *lock(&self.listing) = None;
+    }
+
+    pub fn history(&self) -> Vec<Event> {
+        history::load(&self.place)
+    }
+
+    /// What is not needed to have the last copies of everything.
+    pub fn old_backups(&self, keep: usize) -> Vec<BackupView> {
+        library::old(&lock(&self.found), keep).iter().map(|one| self.view(one)).collect()
+    }
+
+    /// Moves to the Trash, of what the user saw, only what is still old.
+    pub fn clean(&self, keep: usize, ids: &[String]) -> Result<Cleaned> {
+        self.backups()?;
+        let _busy = self.begin()?;
+        let old: Vec<_> = library::old(&lock(&self.found), keep).into_iter().filter(|one| ids.contains(&one.id)).collect();
+        let mut cleaned = Cleaned { moved: 0, failed: None };
+        for one in old {
+            if let Err(error) = (self.tools.trash)(&self.place, &one.path) {
+                cleaned.failed = Some(error);
+                break;
+            }
+            cleaned.moved += 1;
+        }
+        Ok(cleaned)
+    }
+
+    pub fn restore(
+        &self,
+        id: &str,
+        ids: &[Id],
+        picks: Option<&[usize]>,
+        mode: Mode,
+        elsewhere: bool,
+        tell: &mut dyn FnMut(&Progress),
+    ) -> Result<Report> {
         let backup = self.backup(id)?;
         let target = if mode == Mode::Check { self.place.home.clone() } else { self.target(elsewhere)? };
         let catalog = lock(&self.catalogs).get(id).cloned();
         let available = self.view(&backup).sections.ok_or_else(|| AppError::new("unread", ""))?;
+        let picked = self.picked(&backup, picks)?;
+        let ids = picked.as_ref().map_or(ids, |(section, _)| std::slice::from_ref(section));
         let sections: Vec<_> = available.iter().map(|part| part.id).filter(|id| ids.contains(id)).collect();
         if sections.is_empty() {
             return Err(AppError::new("nothing", ""));
@@ -317,8 +454,10 @@ impl Engine {
             sections,
             mode,
             target: &target,
+            picks: picked.as_ref().map(|(_, paths)| paths.as_slice()),
         };
         let report = restore::run(&plan, &self.stop, tell)?;
+        history::add(&self.place, if mode == Mode::Check { Job::Check } else { Job::Restore }, &report);
         *lock(&self.last) = report.path.clone();
         Ok(report)
     }

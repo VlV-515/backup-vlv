@@ -9,7 +9,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="confirming" onclose={() => (app.confirming = null)}>
-  <h2 id="confirming">{count('confirmOne', 'confirmMany', app.wanted.length)}</h2>
+  <h2 id="confirming">{app.files ? count('confirmFilesOne', 'confirmFilesMany', app.chosenFiles.length) : count('confirmOne', 'confirmMany', app.wanted.length)}</h2>
   <p class="muted">{t(!there.length ? 'confirmNew' : app.mode === 'merge' ? 'confirmMerge' : 'confirmReplace')}</p>
   {#if there.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

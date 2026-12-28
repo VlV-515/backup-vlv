@@ -23,6 +23,8 @@ pub struct Job<'a> {
     /// Paths inside `stage`. Only these symlinks are followed.
     pub members: &'a [String],
     pub excluded: &'a [&'a str],
+    /// Only these, by their path inside `stage`.
+    pub left_out: &'a [String],
     pub output: &'a Path,
 }
 
@@ -68,11 +70,32 @@ pub fn pack(job: &Job, stop: &AtomicBool, tell: &mut dyn FnMut(Step, u64)) -> Re
     Ok(Packed { archived, complaints })
 }
 
+/// tar reads names as patterns.
+pub fn literal(name: &str) -> String {
+    let mut text = String::with_capacity(name.len());
+    for character in name.chars() {
+        if matches!(character, '*' | '?' | '[' | ']' | '\\') {
+            text.push('\\');
+        }
+        text.push(character);
+    }
+    text
+}
+
 fn compress(job: &Job, file: File, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<(u64, Vec<String>)> {
     let mut tar = Command::new("/usr/bin/tar");
     tar.args(["-c", "-H", "-f", "-"]);
     for folder in job.excluded {
         tar.arg("--exclude").arg(format!("*/{folder}"));
+    }
+    // In a file: they can be too many for a command. `^` is the start of the path.
+    let mut list = tempfile::NamedTempFile::new()?;
+    if !job.left_out.is_empty() {
+        for path in job.left_out {
+            writeln!(list, "^{}", literal(path))?;
+        }
+        list.flush()?;
+        tar.arg("-X").arg(list.path());
     }
     tar.arg("-C").arg(job.stage).arg("--").args(job.members);
     // An app opened from the Finder has no language, and tar would reject names with accents.
