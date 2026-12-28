@@ -20,7 +20,8 @@ export function demo(): Api {
   let brave = has('brave');
   let stopped = false;
   let lastBackup: number | null = has('first') ? null : Date.now() / 1000 - 12 * 86_400;
-  const nas: Destination = { name: 'nas-casa › respaldos', kind: 'network', connected: true, free: has('tight') ? 9e9 : 1.8e12, canConnect: true };
+  const spanish = settings.language === 'es';
+  const nas: Destination = { name: spanish ? 'nas-casa › respaldos' : 'home-nas › backups', kind: 'network', connected: true, free: has('tight') ? 9e9 : 1.8e12, canConnect: true };
   let destination: Destination | null = has('first') ? null : has('off') ? { ...nas, connected: false, free: null } : nas;
   let measured = (_: Measured) => {};
   let progress = (_: Progress) => {};
@@ -86,7 +87,7 @@ export function demo(): Api {
       const saved = list.filter((one) => one.archived);
       if (saved.length && !list.some((one) => one.state === 'failed' || one.state === 'cancelled')) lastBackup = Date.now() / 1000;
       return {
-        sections: list, folder: saved.length ? 'nas-casa › respaldos › 27DIC2026' : null, started, ended: started + 952 * (done / total),
+        sections: list, folder: saved.length ? `${nas.name} › 27DIC2026` : null, started, ended: started + 952 * (done / total),
         bytes: saved.reduce((sum, one) => sum + sizes[one.id], 0), archived: saved.reduce((sum, one) => sum + one.archived, 0),
       };
     },

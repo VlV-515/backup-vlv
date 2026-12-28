@@ -38,3 +38,9 @@ objc2-foundation = "0.3"
 lto = true
 codegen-units = 1
 strip = true
+
+# Compressing without optimizations takes ten times longer.
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
