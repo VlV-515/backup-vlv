@@ -1,10 +1,11 @@
 //! One backup: section by section, each one verified before the next.
 
 use crate::archive::{self, Job, Step};
+use crate::crypto::{self, Password};
 use crate::destination::Destination;
 use crate::error::{AppError, Result};
 use crate::library::MONTHS;
-use crate::measure::Size;
+use crate::measure::{Size, measure};
 use crate::place::Place;
 use crate::progress::{Progress, Report, Run, State, now};
 use crate::sections::{Id, Section};
@@ -29,11 +30,19 @@ pub struct Open {
     pub claude_code: bool,
 }
 
+/// Where the passwords of the backups are kept, one in each line.
+#[derive(Clone, Copy)]
+pub struct Secrets {
+    pub read: fn(&Place) -> Result<Option<String>>,
+    pub keep: fn(&Place, &str) -> Result<()>,
+}
+
 /// What the app needs from this Mac. The tests change it.
 #[derive(Clone)]
 pub struct Tools {
     pub open: fn(&Place) -> Open,
     pub brew: Option<PathBuf>,
+    pub secrets: Secrets,
     /// Moves to the Trash.
     pub trash: fn(&Place, &Path) -> Result<()>,
     /// This app. `None` in development, where it is not packaged.
@@ -45,6 +54,7 @@ pub struct Plan<'a> {
     pub tools: &'a Tools,
     pub destination: &'a Destination,
     pub sections: Vec<(&'static Section, Size)>,
+    pub password: Option<Password>,
     /// `27DIC2026`.
     pub stamp: String,
 }
@@ -67,7 +77,9 @@ fn folder_for(root: &Path, stamp: &str, sections: &[(&Section, Size)]) -> PathBu
     let taken = |folder: &Path| {
         sections.iter().any(|(section, _)| {
             let output = folder.join(format!("{}-{stamp}.tar.gz", section.name));
-            output.exists() || archive::partial_of(&output).exists()
+            let mut encrypted = output.clone().into_os_string();
+            encrypted.push(crypto::ENDING);
+            [output, encrypted.into()].iter().any(|path| path.exists() || archive::partial_of(path).exists())
         })
     };
     let mut folder = root.join(stamp);
@@ -122,7 +134,8 @@ pub fn run(plan: &Plan, stop: &AtomicBool, tell: &mut dyn FnMut(&Progress)) -> R
         let _ = std::fs::remove_dir(&folder);
     }
     // If the disk left, the sections already say so.
-    let no_app = saved && ending.is_none() && plan.tools.app.as_ref().is_some_and(|app| !leave_app(app, &folder));
+    let no_app =
+        saved && ending.is_none() && plan.tools.app.as_ref().is_some_and(|app| !leave_app(app, &folder, plan.password.is_some()));
     let sizes = plan.sections.iter().map(|(_, size)| size.bytes);
     Ok(Report {
         archived: run.outcomes.iter().map(|one| one.archived).sum(),
@@ -138,7 +151,22 @@ pub fn run(plan: &Plan, stop: &AtomicBool, tell: &mut dyn FnMut(&Progress)) -> R
 }
 
 fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run: &mut Run) -> Result<()> {
-    let (section, size) = &plan.sections[index];
+    const TRIES: usize = 3;
+    let mut last = Ok(());
+    for _ in 0..TRIES {
+        let (moved, moving) = (run.moved, run.moving);
+        last = try_section(plan, folder, index, stop, run);
+        // Something could not be opened after looking at everything. The next time it stays out.
+        if !last.as_ref().is_err_and(|error| error.code == "unfinished") {
+            break;
+        }
+        (run.moved, run.moving) = (moved, moving);
+    }
+    last
+}
+
+fn try_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run: &mut Run) -> Result<()> {
+    let (section, expected) = &plan.sections[index];
     let home = &plan.place.home;
     // Its databases change while it is open, and the copy could be useless.
     if section.id == Id::Brave && (plan.tools.open)(plan.place).brave {
@@ -157,6 +185,12 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
     run.outcomes[index].state = State::Packing;
     run.report(index, 0.0, true);
 
+    // Again, because what was measured when the app opened can be old.
+    let size = measure(home, section, expected.skips, stop);
+    if stop.load(Ordering::Relaxed) {
+        return Err(AppError::new("stopped", ""));
+    }
+
     // Inside the archive everything hangs from one folder with the date. Here it is made of symlinks to the real files.
     let work = tempfile::tempdir()?;
     let (stage, top) = (work.path().join("stage"), format!("{}-{}", section.name, plan.stamp));
@@ -169,7 +203,7 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
         members.push(member);
         Ok(())
     };
-    for (from, to) in here {
+    for (from, to) in here.into_iter().filter(|(from, _)| !size.unreadable.contains(&home.join(from))) {
         add(&home.join(from), to)?;
     }
     if section.id == Id::Home
@@ -188,18 +222,25 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
 
     let inside = |path: &PathBuf| {
         let find = |(from, to): &(&str, &str)| Some(format!("{top}/{to}/{}", path.strip_prefix(home.join(from)).ok()?.to_str()?));
-        // The list has one per line.
-        section.items.iter().find_map(find).filter(|path| !path.contains('\n'))
+        section.items.iter().find_map(find)
     };
-    let left_out: Vec<_> = size.rebuildable.iter().filter_map(inside).collect();
-    let output = folder.join(format!("{top}.tar.gz"));
-    let job = Job { stage: &stage, members: &members, excluded: section.excluded, left_out: &left_out, output: &output };
+    let left_out: Vec<_> = size.rebuildable.iter().chain(&size.unreadable).filter_map(inside).collect();
+    let ending = if plan.password.is_some() { crypto::ENDING } else { "" };
+    let output = folder.join(format!("{top}.tar.gz{ending}"));
+    let job = Job {
+        stage: &stage,
+        members: &members,
+        excluded: section.excluded,
+        left_out: &left_out,
+        output: &output,
+        password: plan.password.as_ref(),
+    };
     let (packed_before, packing_before, begun) = (run.moved, run.moving, Instant::now());
     let packed = archive::pack(&job, stop, &mut |step, bytes| match step {
         Step::Packing => {
             run.moved = packed_before + bytes;
             run.moving = packing_before + begun.elapsed();
-            run.report(index, PACKING * (bytes as f64 / size.weight.max(1) as f64).min(1.0), false);
+            run.report(index, PACKING * (bytes as f64 / expected.weight.max(1) as f64).min(1.0), false);
         }
         Step::Verifying => {
             let changed = run.outcomes[index].state != State::Verifying;
@@ -211,39 +252,34 @@ fn save_section(plan: &Plan, folder: &Path, index: usize, stop: &AtomicBool, run
 
     let outcome = &mut run.outcomes[index];
     outcome.archived = packed.archived;
-    outcome.left_out = left_out.len();
-    let notes = notes(plan.place, size, packed.complaints);
+    outcome.left_out = size.rebuildable.len();
+    let notes = notes(plan.place, &size, packed.complaints);
     outcome.note(notes);
     let clean = outcome.note_count == 0 && !outcome.no_brewfile;
     outcome.state = if clean { State::Verified } else { State::Warned };
     Ok(())
 }
 
-/// What could not be read: the paths that were found while measuring, and what tar says of anything else.
+/// What could not be read, and what tar says of anything else.
 fn notes(place: &Place, size: &Size, complaints: Vec<String>) -> Vec<String> {
     let mut sockets = size.sockets;
-    let is_known = |line: &str| {
-        let has_name = |path: &PathBuf| path.file_name().is_some_and(|name| line.contains(&*name.to_string_lossy()));
-        !size.unreadable.is_empty() && line.starts_with("Couldn't list extended attributes")
-            || size.unreadable.iter().any(has_name)
-    };
     let mut others = complaints;
     others.retain(|line| {
         // tar also complains about the attributes of each socket.
-        if sockets > 0 && line.starts_with("Could not pack extended attributes") {
-            sockets -= 1;
-            return false;
-        }
-        !is_known(line)
+        let of_socket = sockets > 0 && line.starts_with("Could not pack extended attributes");
+        sockets -= usize::from(of_socket);
+        !of_socket
     });
     size.unreadable.iter().map(|path| place.show(path)).chain(others).collect()
 }
 
 /// So that the backup can be restored on a Mac that does not have the app. It is a zip because a NAS can lose
 /// the permissions and symlinks of an app. Returns whether it is there.
-fn leave_app(app: &Path, folder: &Path) -> bool {
+///
+/// With a password it is written again: the one that is there can be of a version that did not know about them.
+fn leave_app(app: &Path, folder: &Path, renew: bool) -> bool {
     let path = folder.join(APP_NAME);
-    if path.exists() {
+    if path.exists() && !renew {
         return true;
     }
     let partial = archive::partial_of(&path);

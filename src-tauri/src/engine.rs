@@ -1,6 +1,7 @@
 //! The state of the app. Decides what can run and with what; the interface only sends ids.
 
 use crate::backup::{self, Open, Plan, Tools};
+use crate::crypto::{self, Password};
 use crate::destination::{self, DestinationView};
 use crate::error::{AppError, Result};
 use crate::files::{Listing, Page};
@@ -14,7 +15,7 @@ use crate::restore::{self, Existing, Mode};
 use crate::sections::{Id, SECTIONS, Section};
 use crate::settings::{self, Preferences, Settings};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -37,6 +38,10 @@ pub struct Engine {
     target: Mutex<Option<PathBuf>>,
     /// The files of the section where the user is choosing.
     listing: Mutex<Option<Listing>>,
+    /// Passwords that the user gave for older backups, until the app quits.
+    passwords: Mutex<Vec<Password>>,
+    /// Archives that a password already opened. Trying takes a while.
+    opened: Mutex<HashSet<PathBuf>>,
 }
 
 #[derive(Serialize)]
@@ -53,6 +58,8 @@ pub struct Snapshot {
     /// What this Mac has.
     pub sections: Vec<Id>,
     pub last_backup: Option<u64>,
+    /// New backups have a password.
+    pub encrypts: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,6 +98,8 @@ impl Engine {
             catalogs: Mutex::default(),
             target: Mutex::default(),
             listing: Mutex::default(),
+            passwords: Mutex::default(),
+            opened: Mutex::default(),
         }
     }
 
@@ -157,6 +166,7 @@ impl Engine {
         Ok(Snapshot {
             sections: self.sections_here().map(|section| section.id).collect(),
             last_backup: settings.last_backup,
+            encrypts: settings.encrypts,
             settings: settings.preferences,
         })
     }
@@ -170,6 +180,74 @@ impl Engine {
     pub fn save_preferences(&self, preferences: Preferences) -> Result<Snapshot> {
         self.change(|settings| settings.preferences = preferences)?;
         self.snapshot()
+    }
+
+    /// From now on, every backup has this password. The earlier ones are kept, for the backups that have them.
+    pub fn set_password(&self, text: &str) -> Result<Snapshot> {
+        self.settings()?;
+        crypto::check(text)?;
+        let earlier = (self.tools.secrets.read)(&self.place)?.unwrap_or_default();
+        let all: Vec<_> = std::iter::once(text).chain(earlier.lines().filter(|one| *one != text)).collect();
+        (self.tools.secrets.keep)(&self.place, &all.join("\n"))?;
+        self.change(|settings| settings.encrypts = true)?;
+        self.snapshot()
+    }
+
+    /// New backups have no password. The older ones still need theirs, so this Mac does not forget it.
+    pub fn remove_password(&self) -> Result<Snapshot> {
+        self.change(|settings| settings.encrypts = false)?;
+        self.snapshot()
+    }
+
+    /// The first one is that of the new backups.
+    fn saved_passwords(&self) -> Result<Vec<Password>> {
+        let saved = (self.tools.secrets.read)(&self.place)?.unwrap_or_default();
+        Ok(saved.lines().map(|line| Password::from(line.to_owned())).collect())
+    }
+
+    /// The first archive of these sections that no password opened yet.
+    fn locked(&self, backup: &Found, ids: &[Id]) -> Option<PathBuf> {
+        let Kind::Sections(archives) = &backup.kind else { return None };
+        let opened = lock(&self.opened);
+        let paths = archives.iter().filter(|(id, ..)| ids.contains(id)).map(|(_, path, _)| path);
+        paths.filter(|path| crypto::is_encrypted(path)).find(|path| !opened.contains(*path)).cloned()
+    }
+
+    /// What can open these sections. `locked` if the user has to give a password.
+    fn keys(&self, backup: &Found, ids: &[Id]) -> Result<Vec<Password>> {
+        if !backup.is_encrypted() {
+            return Ok(Vec::new());
+        }
+        let mut keys = lock(&self.passwords).clone();
+        // Without the Keychain the user can still write it.
+        keys.extend(self.saved_passwords().unwrap_or_default());
+        self.try_keys(backup, ids, &keys)?;
+        Ok(keys)
+    }
+
+    /// Only with one archive: each try takes half a second, and the rest almost always has the same password.
+    fn try_keys(&self, backup: &Found, ids: &[Id], keys: &[Password]) -> Result<()> {
+        while let Some(path) = self.locked(backup, ids) {
+            let tried = crypto::opens(&path, keys);
+            if tried.as_ref().is_err_and(|error| error.code == "locked") {
+                return tried;
+            }
+            lock(&self.opened).insert(path);
+            // A damaged one says nothing of the password. The restoration tells about it, and the rest goes on.
+            if tried.is_ok() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tries a password for these sections, and remembers it until the app quits.
+    pub fn unlock(&self, id: &str, ids: &[Id], text: String) -> Result<()> {
+        let backup = self.backup(id)?;
+        let password = Password::from(text);
+        self.try_keys(&backup, ids, std::slice::from_ref(&password)).map_err(|_| AppError::new("wrong_password", ""))?;
+        lock(&self.passwords).insert(0, password);
+        Ok(())
     }
 
     pub fn destination(&self) -> Result<Option<DestinationView>> {
@@ -250,6 +328,12 @@ impl Engine {
             return Err(AppError::new("disconnected", ""));
         }
         destination::check_outside(&self.place, &destination.path, &self.known())?;
+        // Never without it if the user asked for it.
+        let password = if self.settings()?.encrypts {
+            Some(self.saved_passwords()?.into_iter().next().ok_or_else(|| AppError::new("no_password", ""))?)
+        } else {
+            None
+        };
         let chosen: Vec<_> = self.sections_here().filter(|section| ids.contains(&section.id)).collect();
         if chosen.is_empty() {
             return Err(AppError::new("nothing", ""));
@@ -261,7 +345,14 @@ impl Engine {
             measured.unwrap_or_else(|| measure(&self.place.home, section, skips, &self.stop))
         };
         let sections = chosen.into_iter().map(|section| (section, size_of(section))).collect();
-        let plan = Plan { place: &self.place, tools: &self.tools, destination: &destination, sections, stamp: backup::stamp()? };
+        let plan = Plan {
+            place: &self.place,
+            tools: &self.tools,
+            destination: &destination,
+            sections,
+            password,
+            stamp: backup::stamp()?,
+        };
         let report = backup::run(&plan, &self.stop, tell)?;
         *lock(&self.last) = report.path.clone();
         history::add(&self.place, Job::Backup, &report);
@@ -286,6 +377,7 @@ impl Engine {
             time: one.time,
             place: self.place.show(one.path.parent().unwrap_or(&one.path)),
             bytes: one.bytes,
+            encrypted: one.is_encrypted(),
             sections,
         }
     }
@@ -365,6 +457,7 @@ impl Engine {
         let (section, paths) = self.picked(&backup, picks)?.unzip();
         let is_full = !matches!(backup.kind, Kind::Sections(_));
         let ids = section.map_or_else(|| ids.to_vec(), |section| vec![section]);
+        self.keys(&backup, &ids)?;
         Ok(restore::existing(&self.place, &self.target(elsewhere)?, &ids, paths.as_deref(), is_full))
     }
 
@@ -383,7 +476,8 @@ impl Engine {
         let _busy = self.begin()?;
         let _awake = Awake::new();
         let catalog = lock(&self.catalogs).get(id).cloned();
-        let listing = restore::read_files(&backup, catalog.as_ref(), section, &self.stop, tell)?;
+        let listing =
+            restore::read_files(&backup, catalog.as_ref(), section, &self.keys(&backup, &[section])?, &self.stop, tell)?;
         let page = listing.browse(None);
         *lock(&self.listing) = Some(listing);
         Ok(page)
@@ -445,6 +539,7 @@ impl Engine {
             return Err(AppError::new("nothing", ""));
         }
         let _busy = self.begin()?;
+        let keys = self.keys(&backup, &sections)?;
         let _awake = Awake::new();
         let plan = restore::Plan {
             place: &self.place,
@@ -455,6 +550,7 @@ impl Engine {
             mode,
             target: &target,
             picks: picked.as_ref().map(|(_, paths)| paths.as_slice()),
+            passwords: &keys,
         };
         let report = restore::run(&plan, &self.stop, tell)?;
         history::add(&self.place, if mode == Mode::Check { Job::Check } else { Job::Restore }, &report);

@@ -2,10 +2,11 @@
 //!
 //! The tar of macOS keeps what other tools lose, such as tags and extended attributes.
 
+use crate::crypto::{self, Password, Sink};
 use crate::error::{AppError, Result};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -26,6 +27,7 @@ pub struct Job<'a> {
     /// Only these, by their path inside `stage`.
     pub left_out: &'a [String],
     pub output: &'a Path,
+    pub password: Option<&'a Password>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +64,11 @@ pub fn pack(job: &Job, stop: &AtomicBool, tell: &mut dyn FnMut(Step, u64)) -> Re
     let file = File::options().write(true).create_new(true).mode(0o600).open(&path).map_err(write_error)?;
     let partial = Partial(path);
     let (raw, complaints) = compress(job, file, stop, &mut |bytes| tell(Step::Packing, bytes))?;
-    let archived = verify(&partial.0, raw, stop, &mut |bytes| tell(Step::Verifying, bytes))?;
+    // tar leaves the rest of a folder when it cannot open one of its files, and says nothing of that.
+    if let Some(line) = complaints.iter().find(|line| line.starts_with("Can't open") || line.starts_with("Couldn't open")) {
+        return Err(AppError::new("unfinished", line.clone()));
+    }
+    let archived = verify(&partial.0, raw, job.password, stop, &mut |bytes| tell(Step::Verifying, bytes))?;
     if job.output.exists() {
         return Err(AppError::new("write", "the file already exists"));
     }
@@ -70,10 +76,14 @@ pub fn pack(job: &Job, stop: &AtomicBool, tell: &mut dyn FnMut(Step, u64)) -> Re
     Ok(Packed { archived, complaints })
 }
 
-/// tar reads names as patterns.
+/// tar reads names as patterns, one in each line.
 pub fn literal(name: &str) -> String {
     let mut text = String::with_capacity(name.len());
     for character in name.chars() {
+        if character == '\n' {
+            text.push('?');
+            continue;
+        }
         if matches!(character, '*' | '?' | '[' | ']' | '\\') {
             text.push('\\');
         }
@@ -118,7 +128,7 @@ fn compress(job: &Job, file: File, stop: &AtomicBool, tell: &mut dyn FnMut(u64))
             }
         });
         let complaints = scope.spawn(|| read_complaints(errors));
-        let result = copy(output, file, stop, tell);
+        let result = copy(output, file, job.password, stop, tell);
         ended.store(true, Ordering::Relaxed);
         if result.is_err() {
             let _ = lock(&child).kill();
@@ -144,8 +154,14 @@ pub fn trailing_zeros(chunk: &[u8], before: usize) -> usize {
 }
 
 /// Returns how much tar sent, and whether it got to the end.
-fn copy(mut from: impl Read, file: File, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<(u64, bool)> {
-    let mut archive = GzEncoder::new(BufWriter::with_capacity(CHUNK, file), Compression::default());
+fn copy(
+    mut from: impl Read,
+    file: File,
+    password: Option<&Password>,
+    stop: &AtomicBool,
+    tell: &mut dyn FnMut(u64),
+) -> Result<(u64, bool)> {
+    let mut archive = GzEncoder::new(Sink::new(file, password).map_err(write_error)?, Compression::default());
     let mut chunk = vec![0; CHUNK];
     let (mut raw, mut empty) = (0u64, 0usize);
     loop {
@@ -167,7 +183,7 @@ fn copy(mut from: impl Read, file: File, stop: &AtomicBool, tell: &mut dyn FnMut
     if stop.load(Ordering::Relaxed) {
         return Err(AppError::new("stopped", ""));
     }
-    let file = archive.finish().and_then(|buffer| buffer.into_inner().map_err(|e| e.into_error())).map_err(write_error)?;
+    let file = archive.finish().and_then(Sink::finish).map_err(write_error)?;
     if let Err(error) = file.sync_all() {
         // Some servers cannot confirm it. Reading everything back does.
         let unsupported =
@@ -180,12 +196,17 @@ fn copy(mut from: impl Read, file: File, stop: &AtomicBool, tell: &mut dyn FnMut
 }
 
 /// Reads the archive again from the disk, not from memory. The checksum inside was computed with what tar sent.
-fn verify(path: &Path, raw: u64, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<u64> {
+fn verify(path: &Path, raw: u64, password: Option<&Password>, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> Result<u64> {
     let broken = |e: std::io::Error| AppError::new("verify", e.to_string());
-    let file = File::open(path).map_err(broken)?;
-    let _ = rustix::fs::fcntl_nocache(&file, true);
-    let archived = file.metadata().map_err(broken)?.len();
-    let mut archive = GzDecoder::new(BufReader::with_capacity(CHUNK, file));
+    let archived = path.metadata().map_err(broken)?.len();
+    let start = || {
+        let file = File::open(path)?;
+        let _ = rustix::fs::fcntl_nocache(&file, true);
+        Ok(file)
+    };
+    let opened = crypto::open(password.is_some(), password.map(std::slice::from_ref).unwrap_or_default(), start);
+    let opened = opened.map_err(|error| AppError::new("verify", error.to_string()))?;
+    let mut archive = GzDecoder::new(BufReader::with_capacity(CHUNK, opened));
     let mut chunk = vec![0; CHUNK];
     let mut count = 0u64;
     loop {
@@ -197,6 +218,10 @@ fn verify(path: &Path, raw: u64, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -
             more => count += more as u64,
         }
         tell(count);
+    }
+    // Nothing can come after it. With a password this also checks its end.
+    if archive.get_mut().read(&mut chunk).map_err(broken)? != 0 {
+        return Err(AppError::new("verify", "there is something after the end"));
     }
     if count != raw {
         return Err(AppError::new("verify", format!("{count} of {raw} bytes")));
@@ -212,7 +237,9 @@ pub fn read_complaints(errors: impl Read) -> Vec<String> {
         let text = String::from_utf8_lossy(&line);
         let text = text.trim().trim_start_matches("tar: ");
         // Sockets only make sense while the program that made them is open.
-        let noise = text.is_empty() || text.starts_with("Error exit delayed") || text.contains("cannot archive socket");
+        let noise = text.is_empty() || text.starts_with("Error exit delayed") || text.contains("cannot archive socket")
+            // It is gone, so nothing is missing.
+            || text.contains("File removed before we read it");
         if !noise {
             found.push(text.to_owned());
         }
@@ -233,6 +260,22 @@ fn write_error(error: std::io::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn an_archive_that_tar_left_half_done_is_not_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let (stage, output) = (folder.path().join("stage"), folder.path().join("a.tar.gz"));
+        std::fs::create_dir(&stage).unwrap();
+        for name in ["a", "b", "c", "d"] {
+            std::fs::write(stage.join(name), name).unwrap();
+        }
+        std::fs::set_permissions(stage.join("b"), std::fs::Permissions::from_mode(0o0)).unwrap();
+        let (go, members) = (AtomicBool::new(false), ["./".to_owned()]);
+        let job = |left_out| Job { stage: &stage, members: &members, excluded: &[], left_out, output: &output, password: None };
+        assert_eq!(pack(&job(&[]), &go, &mut |_, _| {}).unwrap_err().code, "unfinished");
+        assert!(!output.exists() && !partial_of(&output).exists());
+    }
 
     fn quiet(_: u64) {}
 
@@ -242,17 +285,17 @@ mod tests {
         let path = folder.path().join("a.gz");
         let go = AtomicBool::new(false);
         let text: Vec<u8> = (0..300_000u32).flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
-        let (raw, complete) = copy(&text[..], File::create(&path).unwrap(), &go, &mut quiet).unwrap();
+        let (raw, complete) = copy(&text[..], File::create(&path).unwrap(), None, &go, &mut quiet).unwrap();
         assert_eq!((raw, complete), (1_200_000, false));
-        assert!(verify(&path, raw, &go, &mut quiet).is_ok());
-        assert_eq!(verify(&path, raw + 1, &go, &mut quiet).unwrap_err().code, "verify");
+        assert!(verify(&path, raw, None, &go, &mut quiet).is_ok());
+        assert_eq!(verify(&path, raw + 1, None, &go, &mut quiet).unwrap_err().code, "verify");
 
         let good = std::fs::read(&path).unwrap();
         let mut flipped = good.clone();
         flipped[good.len() / 2] ^= 1;
         for bad in [&flipped[..], &good[..good.len() - 9], &good[..good.len() / 2], &[]] {
             std::fs::write(&path, bad).unwrap();
-            assert_eq!(verify(&path, raw, &go, &mut quiet).unwrap_err().code, "verify");
+            assert_eq!(verify(&path, raw, None, &go, &mut quiet).unwrap_err().code, "verify");
         }
     }
 
@@ -271,7 +314,7 @@ mod tests {
                     self.0.read(&mut into[..300])
                 }
             }
-            assert_eq!(copy(Slow(&text), file, &go, &mut quiet).unwrap().1, complete);
+            assert_eq!(copy(Slow(&text), file, None, &go, &mut quiet).unwrap().1, complete);
         }
     }
 }

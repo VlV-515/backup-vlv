@@ -10,6 +10,9 @@ class App {
   settings = $state<Settings | null>(null);
   sections = $state<Section[]>([]);
   lastBackup = $state<number | null>(null);
+  encrypts = $state(false);
+  /** The password that the user has to write: a new one, or that of a backup. `again` is what was waiting for it. */
+  password = $state<{ kind: 'new' | 'open'; again: () => unknown; wrong: string } | null>(null);
   sizes = $state<Partial<Record<Section, Measured>>>({});
   /** `undefined` until it is known. */
   destination = $state<Destination | null | undefined>();
@@ -88,17 +91,19 @@ class App {
     this.settings = snapshot.settings;
     this.sections = snapshot.sections;
     this.lastBackup = snapshot.lastBackup;
+    this.encrypts = snapshot.encrypts;
     language.current = snapshot.settings.language;
   }
 
-  /** Runs it and shows the error, if any. */
-  private async attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
+  /** Runs it and shows the error, if any. If a password is missing, asks for it and then does `again`. */
+  private async attempt<T>(run: () => Promise<T>, again?: () => unknown): Promise<T | undefined> {
     this.error = null;
     try {
       return await run();
     } catch (error) {
       const { code, detail } = typeof error === 'object' && error && 'code' in error ? (error as AppError) : { code: 'other', detail: String(error) };
-      this.error = { text: coded(code), detail };
+      if (again && (code === 'locked' || code === 'no_password')) this.password = { kind: code === 'locked' ? 'open' : 'new', again, wrong: '' };
+      else this.error = { text: coded(code), detail };
     }
   }
 
@@ -219,7 +224,8 @@ class App {
     try {
       this.files = { section, page: await api.openFiles(id, section), trail: [], words: '' };
     } catch (error) {
-      if ((error as AppError).code !== 'stopped') await this.attempt(() => Promise.reject(error));
+      this.locked = [section];
+      if ((error as AppError).code !== 'stopped') await this.attempt(() => Promise.reject(error), () => this.openFiles(section));
     }
     [this.reading, this.leaving] = [null, false];
   };
@@ -246,6 +252,30 @@ class App {
   private get picks() {
     return this.files ? this.chosenFiles.map((one) => one.index) : null;
   }
+
+  /** The sections that wait for a password. */
+  private locked: Section[] = [];
+  askPassword = () => (this.password = { kind: 'new', again: () => {}, wrong: '' });
+  removePassword = async () => {
+    const saved = await this.attempt(api.removePassword);
+    if (saved) this.take(saved);
+  };
+  givePassword = async (text: string) => {
+    const asked = this.password;
+    const id = this.picked?.id;
+    if (!asked) return;
+    // The same letter can be written in two ways.
+    const password = text.normalize('NFC');
+    try {
+      if (asked.kind === 'new') this.take(await api.setPassword(password));
+      else if (id) await api.unlock(id, $state.snapshot(this.locked) as Section[], password);
+    } catch (error) {
+      if (this.password) this.password.wrong = coded((error as AppError).code);
+      return;
+    }
+    this.password = null;
+    await asked.again();
+  };
 
   askClean = async (keep = 2) => {
     const old = await this.attempt(() => api.oldBackups(keep));
@@ -283,23 +313,26 @@ class App {
   askRestore = async () => {
     const id = this.picked?.id;
     if (!id) return;
-    const there = await this.attempt(() => api.existing(id, $state.snapshot(this.wanted) as Section[], this.picks, this.elsewhere));
+    this.locked = this.files ? [this.files.section] : this.wanted;
+    const there = await this.attempt(() => api.existing(id, $state.snapshot(this.wanted) as Section[], this.picks, this.elsewhere), this.askRestore);
     if (there) this.confirming = there;
   };
   restore = async (mode: Mode = this.mode, ids: Section[] = this.wanted) => {
     const [id, picks] = [this.picked?.id, this.picks];
     this.confirming = null;
     if (!id) return;
-    const report = await this.run(mode === 'check' ? 'check' : 'restore', () => api.restore(id, $state.snapshot(ids) as Section[], picks, mode, this.elsewhere));
+    this.locked = this.files ? [this.files.section] : ids;
+    const start = () => api.restore(id, $state.snapshot(ids) as Section[], picks, mode, this.elsewhere);
+    const report = await this.run(mode === 'check' ? 'check' : 'restore', start, () => this.restore(mode, ids));
     if (report?.folder && mode !== 'check' && this.elsewhere && ending(report) !== 'cancelled' && this.settings?.openWhenDone) void this.attempt(api.openBackup);
     void this.refresh();
   };
 
-  private async run(job: Job, start: () => Promise<Report>) {
+  private async run(job: Job, start: () => Promise<Report>, again: () => unknown) {
     if (!this.idle) return;
     if (this.settings?.notifyWhenDone) void api.askToNotify();
     [this.job, this.running, this.cancelling, this.progress, this.report] = [job, true, false, null, null];
-    const report = await this.attempt(start);
+    const report = await this.attempt(start, again);
     [this.running, this.leaving] = [false, false];
     if (report) this.report = report;
     if (this.settings?.notifyWhenDone && report && ending(report) !== 'cancelled') {
@@ -311,7 +344,7 @@ class App {
   /** Again, only this. */
   retry = (ids: Section[]) => (this.job === 'backup' ? this.backUp(ids) : this.restore(this.job === 'check' ? 'check' : this.mode, ids));
   backUp = async (ids: Section[] = this.chosen) => {
-    const report = await this.run('backup', () => api.backUp($state.snapshot(ids) as Section[]));
+    const report = await this.run('backup', () => api.backUp($state.snapshot(ids) as Section[]), () => this.backUp(ids));
     if (report) {
       if (report.folder && ending(report) !== 'cancelled' && this.settings?.openWhenDone) void this.attempt(api.openBackup);
       const saved = await this.attempt(api.load);

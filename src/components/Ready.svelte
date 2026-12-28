@@ -8,6 +8,7 @@
   const about = $derived(
     [
       count('oneSection', 'sections', app.chosen.length),
+      app.encrypts ? t('withPassword') : '',
       app.measuring ? t('measuring') : '',
       app.lastBackup === null ? t('noBackup') : t('lastBackup', { when: ago(app.lastBackup) }),
     ].filter(Boolean).join(' · '),

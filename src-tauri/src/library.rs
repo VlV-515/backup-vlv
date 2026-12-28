@@ -1,5 +1,7 @@
 //! Finds backups, of the app and of the rescue script, and knows what each one has.
 
+use crate::crypto;
+use crate::macos;
 use crate::sections::{Id, SECTIONS};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -36,6 +38,18 @@ pub struct Found {
     pub bytes: u64,
 }
 
+impl Found {
+    /// The archive of a section, if it has its own.
+    pub fn archive_of(&self, id: Id) -> Option<&Path> {
+        let Kind::Sections(archives) = &self.kind else { return None };
+        archives.iter().find(|(one, ..)| *one == id).map(|(_, path, _)| path.as_path())
+    }
+
+    pub fn is_encrypted(&self) -> bool {
+        matches!(&self.kind, Kind::Sections(archives) if archives.iter().any(|(_, path, _)| crypto::is_encrypted(path)))
+    }
+}
+
 /// What the interface shows.
 #[derive(Debug, Clone, Serialize)]
 pub struct BackupView {
@@ -46,6 +60,8 @@ pub struct BackupView {
     /// The folder that has it.
     pub place: String,
     pub bytes: u64,
+    /// It has a password.
+    pub encrypted: bool,
     /// `None` if the backup has to be read to know.
     pub sections: Option<Vec<Part>>,
 }
@@ -102,9 +118,16 @@ pub fn inner(id: Id, item: &str, is_full: bool) -> String {
     if is_full && id == Id::Claude { format!("{FULL_CLAUDE}{item}") } else { item.to_owned() }
 }
 
+/// What comes after `item` in a path of an archive: nothing, or something that starts with `/`.
+/// tar writes accents apart from their letter, and the name of an own folder can have them.
+pub fn rest_of<'a>(item: &str, path: &'a str) -> Option<&'a str> {
+    let strip = |item: &str| path.strip_prefix(item).filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    strip(item).or_else(|| if item.is_ascii() { None } else { macos::spellings(item).iter().find_map(|item| strip(item)) })
+}
+
 /// Whose is a path of the archive. In an archive with only one section, `only` says which.
 fn locate(rest: &str, only: Option<Id>) -> Option<(Id, &'static str)> {
-    let belongs = |item: &str, path: &str| path.strip_prefix(item).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let belongs = |item: &str, path: &str| rest_of(item, path).is_some();
     if let Some(id) = only {
         return items_of(id).find(|(item, _)| belongs(item, rest)).map(|(item, _)| (id, item));
     }
@@ -148,7 +171,10 @@ pub fn read(folder: &Path) -> Option<Found> {
     let mut archives = Vec::new();
     for entry in std::fs::read_dir(folder).ok()?.flatten() {
         let file = entry.file_name();
-        let Some(file) = file.to_str().and_then(|file| file.strip_suffix(".tar.gz")) else { continue };
+        let Some(file) = file.to_str().and_then(|file| file.strip_suffix(crypto::ENDING).unwrap_or(file).strip_suffix(".tar.gz"))
+        else {
+            continue;
+        };
         // An own folder can have `-` in its name; the date is the last part.
         let id = file.rsplit_once('-').filter(|(_, date)| read_name(date).is_some()).and_then(|(name, _)| Id::from_name(name));
         if let (Some(id), Ok(about)) = (id, entry.metadata()) {

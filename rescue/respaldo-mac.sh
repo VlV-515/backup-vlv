@@ -282,6 +282,21 @@ lanzar_tar() { # lanzar_tar <archivo> <dir_base> <args...>
   TAR_PID=$!
 }
 
+apartar_ilegibles() { # apartar_ilegibles <carpeta base> <rutas...>: lo que no se puede leer queda fuera y se anota
+  # Si tar no puede abrir un archivo, abandona el resto de esa carpeta sin decirlo
+  local base=$1
+  shift
+  (cd "$base" && find -H "$@" \( -type f -o -type d \) -print0 2>/dev/null) | (cd "$base" && perl -0ne '
+    chomp; next if -r $_ && (!-d _ || -x _);
+    s/([*?\[\]\\])/\\$1/g; s/\n/?/g; print "^$_\n"') > "$TMPD/ilegibles" || true
+  ILEGIBLES=0
+  if [ -s "$TMPD/ilegibles" ]; then
+    ILEGIBLES=1
+    TAR_EXTRA+=(-X "$TMPD/ilegibles")
+    sed 's|^^|No se pudo leer: |' "$TMPD/ilegibles" >> "$ERR_LOG"
+  fi
+}
+
 terminar_tar() { # terminar_tar <etiqueta>
   local et=$1 rc=0
   wait "$TAR_PID" || rc=$?
@@ -290,7 +305,7 @@ terminar_tar() { # terminar_tar <etiqueta>
   ARCHIVO_PARCIAL=0
   TAR_AVISOS=0
   if [ "$rc" -ne 0 ]; then
-    if [ ! -s "$ARCHIVO_ACTUAL" ] || grep -qiE 'write failed|no space|damaged|truncated|cannot write' "$TAR_ERR" 2>/dev/null; then
+    if [ ! -s "$ARCHIVO_ACTUAL" ] || grep -qiE "write failed|no space|damaged|truncated|cannot write|can't open|couldn't open" "$TAR_ERR" 2>/dev/null; then
       fin
       error "tar falló en $et (código $rc):"
       head -5 "$TAR_ERR" >&2
@@ -341,6 +356,7 @@ ${NEG}Subcomandos:${NC}
   respaldar         Crea el respaldo (opciones abajo). Las banderas sueltas (--full, --solo)
                     sin subcomando también funcionan, como antes.
   restaurar         Restaura un respaldo (carpeta DiaMesAño o .tar.gz). Opciones abajo.
+                    Si la app lo cifró (.tar.gz.age), pide la contraseña.
   lista, --lista    Muestra las secciones disponibles y qué incluye cada una
   ayuda, -h, --help Muestra esta ayuda
 
@@ -779,6 +795,7 @@ cmd_respaldar() {
       # solo toma el nombre final cuando se verifica.
       local final="$RAIZ/$nom.tar.gz" salida="$RAIZ/$nom.tar.gz"
       if [ -n "$GUARDAR" ]; then salida="$final.parcial"; fi
+      apartar_ilegibles "$TMPD/stage" "${STAGE_ARGS[@]}"
       lanzar_tar "$salida" "$TMPD/stage" "${STAGE_ARGS[@]}"
       while kill -0 "$TAR_PID" 2>/dev/null; do
         h=$(cat "$PROG" 2>/dev/null || echo 0)
@@ -789,7 +806,7 @@ cmd_respaldar() {
       done
       terminar_tar "${SEL_NOM[$s]}"
       ARCH_KB[$s]=$(kb_de "$salida")
-      if [ "$TAR_AVISOS" -eq 1 ]; then SEC_ESTADO[$s]=4; else SEC_ESTADO[$s]=2; fi
+      if [ "$TAR_AVISOS" -eq 1 ] || [ "$ILEGIBLES" -eq 1 ]; then SEC_ESTADO[$s]=4; else SEC_ESTADO[$s]=2; fi
       HECHO_KB=$((HECHO_KB + SEC_TAM[$s]))
       construir_filas_sec "$s" 0
       barra "$HECHO_KB" "$TOTAL_KB" "$INI" "${FILAS[@]}"
@@ -856,6 +873,45 @@ nombre_antes() { # nombre_antes <ruta> -> ruta.antes-FECHA-HORA sin colisión
   echo "$r"
 }
 
+apartar() { # apartar <ruta> <ruta.antes>: mueve lo que había, o su contenido si macOS protege la carpeta
+  if mv "$1" "$2" 2>/dev/null; then return 0; fi
+  # Escritorio, Documentos, Imágenes y Música no se pueden mover, pero lo de adentro sí
+  if [ ! -d "$1" ] || [ -L "$1" ] || ! mkdir "$2" 2>>"$ERR_LOG"; then return 1; fi
+  find "$1" -mindepth 1 -maxdepth 1 -exec mv {} "$2"/ \; 2>>"$ERR_LOG"
+  if [ -z "$(ls -A "$1")" ]; then return 0; fi
+  find "$2" -mindepth 1 -maxdepth 1 -exec mv {} "$1"/ \; 2>>"$ERR_LOG"
+  rmdir "$2" 2>/dev/null || true
+  return 1
+}
+
+descomprimir() { # descomprimir <archivo> <carpeta> <texto>: 0 bien · 1 no sirve, no usar · 2 faltó algo
+  local pid log="$TMPD/tar.log"
+  gzip -t "$1" 2>>"$ERR_LOG" & pid=$!
+  con_giro "$pid" "Comprobando ${3}…"
+  if ! wait "$pid"; then return 1; fi
+  tar -xzf "$1" -C "$2" 2>"$log" & pid=$!
+  con_giro "$pid" "Descomprimiendo ${3}…"
+  if wait "$pid"; then return 0; fi
+  cat "$log" >> "$ERR_LOG"
+  if grep -qiE 'no space|write failed|truncated|damaged' "$log" || [ -z "$(ls -A "$2")" ]; then return 1; fi
+  return 2
+}
+
+agregar_carpetas() { # agregar_carpetas <respaldo>: las carpetas propias de la app pasan a ser secciones
+  # Carpeta-Trabajo›Videos-FECHA.tar.gz va en ~/Trabajo/Videos
+  local f nom
+  for f in "$1"/Carpeta-*.tar.gz "$1"/Carpeta-*.tar.gz.age; do
+    [ -f "$f" ] || continue
+    nom=$(basename "${f%.age}" .tar.gz); nom=${nom%-*}; nom=${nom#Carpeta-}
+    nom=$(printf '%s' "$nom" | sed 's|›|/|g')
+    case "/$nom/" in *"/../"* | *"/./"* | *"//"*) continue ;; esac
+    if ! idx_sec "carpeta:$nom" >/dev/null; then
+      SEC_KEYS+=("carpeta:$nom"); SEC_NOMS+=("$nom"); ORDEN_REST+=("carpeta:$nom")
+    fi
+    CARPETA_ARCH[$(idx_sec "carpeta:$nom")]=$f
+  done
+}
+
 con_giro() { # con_giro <pid> <texto>: spinner mientras corre el proceso
   local pid=$1 txt=$2 g=0 ini G='|/-\'
   ini=$(date +%s)
@@ -880,6 +936,59 @@ arreglar_permisos() { # arreglar_permisos <dir>: 700 carpetas, 600 llaves, 644 .
     if [ "$m" != "$want" ]; then chmod "$want" "$f" 2>/dev/null && PERM_CAMBIOS=$((PERM_CAMBIOS + 1)); fi
   done <<< "$(find "$d")"
 }
+
+# Respaldos con contraseña de la app Backup vlv: archivos .tar.gz.age, formato público de age.
+# Los abre la copia de la app que va dentro del respaldo. La contraseña no se escribe en disco ni en argumentos.
+DESCIFRADOR=""; CLAVE=""; ABIERTO=""
+buscar_descifrador() { # buscar_descifrador <carpeta del respaldo>
+  local a
+  if [ -n "${BACKUP_VLV:-}" ]; then DESCIFRADOR=$BACKUP_VLV; return 0; fi
+  if [ -f "$1/Backup vlv.app.zip" ]; then
+    mkdir -p "$TMPD/app"
+    ditto -x -k "$1/Backup vlv.app.zip" "$TMPD/app" 2>>"$ERR_LOG" || true
+  fi
+  for a in "$TMPD/app" /Applications; do
+    a="$a/Backup vlv.app/Contents/MacOS/backup-vlv"
+    if [ -x "$a" ]; then DESCIFRADOR=$a; return 0; fi
+  done
+  return 1
+}
+
+preparar_clave() { # preparar_clave <archivo.age>: pide la contraseña y la prueba
+  local intento rc
+  if ! buscar_descifrador "$(dirname "$1")"; then
+    error "Este respaldo tiene contraseña y no encuentro la app Backup vlv para abrirlo."
+    echo "Instálala, o abre cada archivo con la herramienta age: age -d -o Seccion.tar.gz Seccion.tar.gz.age" >&2
+    exit 1
+  fi
+  for intento in 1 2 3; do
+    printf '  🔑 Contraseña del respaldo: '
+    IFS= read -rs CLAVE || true
+    printf '\n'
+    rc=0
+    printf '%s\n' "$CLAVE" | "$DESCIFRADOR" --decrypt "$1" 2>>"$ERR_LOG" >/dev/null || rc=$?
+    # Si está dañado, la contraseña ya sirvió: se avisa al llegar a esa sección
+    if [ "$rc" -ne 1 ]; then return 0; fi
+    aviso "Esa no es."
+  done
+  error "Contraseña incorrecta. No se tocó nada."
+  exit 1
+}
+
+abrir_archivo() { # abrir_archivo <archivo>: deja en ABIERTO un .tar.gz que tar puede leer
+  local pid
+  ABIERTO=$1
+  if [ "${1%.age}" = "$1" ]; then return 0; fi
+  ABIERTO="$TMPD/descifrado.tar.gz"
+  # Completo antes de usarlo: así un archivo alterado nunca llega a restaurarse
+  (umask 077; printf '%s\n' "$CLAVE" | "$DESCIFRADOR" --decrypt "$1" > "$ABIERTO" 2>>"$ERR_LOG") & pid=$!
+  con_giro "$pid" "Descifrando $(basename "$1")…"
+  if wait "$pid"; then return 0; fi
+  rm -f "$ABIERTO"
+  return 1
+}
+
+cerrar_archivo() { rm -f "$TMPD/descifrado.tar.gz"; }
 
 cmd_restaurar() {
   local ORIGEN="" SOLO_DADO=0 SOLO="" MEZCLAR=0 DEST_REST="" DRY=0 SI=0 CONBREW=0
@@ -921,21 +1030,17 @@ cmd_restaurar() {
   FULL_ARCH=""; FULL_DIR=""
   local f nom top a
   if [ -d "$ORIGEN" ]; then
-    for f in "$ORIGEN"/*.tar.gz; do
+    for f in "$ORIGEN"/*.tar.gz "$ORIGEN"/*.tar.gz.age; do
       [ -f "$f" ] || continue
       nom=$(basename "$f")
       for ((i = 0; i < ${#SEC_NOMS[@]}; i++)); do
         case "$nom" in "${SEC_NOMS[$i]}-"*) SRC_ARCH[$i]=$f ;; esac
       done
     done
-    # Carpetas propias de la app: Carpeta-Trabajo›Videos-FECHA.tar.gz va en ~/Trabajo/Videos
-    for f in "$ORIGEN"/Carpeta-*.tar.gz; do
-      [ -f "$f" ] || continue
-      nom=$(basename "$f" .tar.gz); nom=${nom%-*}; nom=${nom#Carpeta-}
-      nom=$(printf '%s' "$nom" | sed 's|›|/|g')
-      case "/$nom/" in *"/../"* | *"/./"* | *"//"*) continue ;; esac
-      SRC_ARCH[${#SEC_KEYS[@]}]=$f
-      SEC_KEYS+=("carpeta:$nom"); SEC_NOMS+=("$nom"); ORDEN_REST+=("carpeta:$nom")
+    CARPETA_ARCH=()
+    agregar_carpetas "$ORIGEN"
+    for ((i = 0; i < ${#SEC_KEYS[@]}; i++)); do
+      case "${SEC_KEYS[$i]}" in carpeta:*) SRC_ARCH[$i]=${CARPETA_ARCH[$i]:-} ;; esac
     done
     local hay=0
     for ((i = 0; i < ${#SEC_KEYS[@]}; i++)); do if [ -n "${SRC_ARCH[$i]}" ]; then hay=1; fi; done
@@ -947,6 +1052,11 @@ cmd_restaurar() {
         exit 1
       fi
     fi
+  elif [ "${ORIGEN%.age}" != "$ORIGEN" ]; then
+    nom=$(basename "$ORIGEN")
+    for ((i = 0; i < ${#SEC_NOMS[@]}; i++)); do
+      case "$nom" in "${SEC_NOMS[$i]}-"*) SRC_ARCH[$i]=$ORIGEN ;; esac
+    done
   else
     if ! tar -tzf "$ORIGEN" >/dev/null 2>&1; then error "No puedo leer $ORIGEN como .tar.gz."; exit 1; fi
     top=$(tar -tzf "$ORIGEN" 2>/dev/null | head -1 || true)
@@ -959,17 +1069,19 @@ cmd_restaurar() {
   fi
 
   # --- Secciones pedidas ---
-  local PEDIDAS=" "
+  # Separadas por saltos de línea: el nombre de una carpeta propia puede tener espacios
+  local SALTO=$'\n' PEDIDAS=$'\n'
+  if [ -n "${CARPETAS_PEDIDAS:-}" ]; then PEDIDAS="$SALTO$CARPETAS_PEDIDAS$SALTO"; fi
   if [ "$SOLO_DADO" -eq 1 ]; then
     if [ -z "$SOLO" ]; then error "--solo recibió una lista vacía."; exit 2; fi
     IFS=',' read -ra LISTA_P <<< "$(printf '%s' "$SOLO" | tr 'A-Z' 'a-z')"
     for p in "${LISTA_P[@]}"; do
       p=${p// /}; [ -n "$p" ] || continue
       if ! k=$(normaliza "$p"); then error "Sección desconocida: '$p'."; exit 2; fi
-      PEDIDAS="$PEDIDAS$k "
+      PEDIDAS="$PEDIDAS$k$SALTO"
     done
-  else
-    for k in "${SEC_KEYS[@]}"; do PEDIDAS="$PEDIDAS$k "; done
+  elif [ -z "${CARPETAS_PEDIDAS:-}" ]; then
+    for k in "${SEC_KEYS[@]}"; do PEDIDAS="$PEDIDAS$k$SALTO"; done
   fi
 
   # Con un archivo --full, se necesita su lista (dry-run) o extraerlo completo (real)
@@ -982,15 +1094,22 @@ cmd_restaurar() {
   # (en dry-run con archivos se consulta la lista; si no, se consulta el disco)
   RESTA_KEYS=()   # secciones a restaurar, en orden
   for k in "${ORDEN_REST[@]}"; do
-    case "$PEDIDAS" in *" $k "*) ;; *) continue ;; esac
+    case "$PEDIDAS" in *"$SALTO$k$SALTO"*) ;; *) continue ;; esac
     i=$(idx_sec "$k")
-    if [ -n "${SRC_ARCH[$i]}" ] || [ -n "$FULL_DIR" ] || [ -n "$FULL_ARCH" ]; then
+    case "$k" in carpeta:*) if [ -z "${SRC_ARCH[$i]:-}" ]; then continue; fi ;; esac
+    if [ -n "${SRC_ARCH[$i]:-}" ] || [ -n "$FULL_DIR" ] || [ -n "$FULL_ARCH" ]; then
       RESTA_KEYS+=("$k")
     else
       printf '  %s· %s: no viene en este respaldo%s\n' "$GRIS" "${SEC_NOMS[$i]}" "$NC"
     fi
   done
   if [ ${#RESTA_KEYS[@]} -eq 0 ]; then error "Nada que restaurar con esa selección."; exit 1; fi
+
+  # --- Contraseña, si la app cifró el respaldo ---
+  for k in "${RESTA_KEYS[@]}"; do
+    f=${SRC_ARCH[$(idx_sec "$k")]:-}
+    if [ "${f%.age}" != "$f" ]; then preparar_clave "$f"; break; fi
+  done
 
   # --- Chequeos previos ---
   fase "[2/4] 🛡  Chequeos previos"
@@ -1024,13 +1143,17 @@ cmd_restaurar() {
     for k in "${RESTA_KEYS[@]}"; do
       i=$(idx_sec "$k")
       lst=""
-      if [ -n "${SRC_ARCH[$i]}" ]; then lst=$(tar -tzf "${SRC_ARCH[$i]}" 2>/dev/null || true)
+      if [ -n "${SRC_ARCH[$i]}" ]; then
+        if ! abrir_archivo "${SRC_ARCH[$i]}"; then error "No puedo descifrar $(basename "${SRC_ARCH[$i]}")."; exit 1; fi
+        lst=$(tar -tzf "$ABIERTO" 2>/dev/null || true)
+        cerrar_archivo
       elif [ -n "$FULL_ARCH" ]; then lst=$(cat "$TMPD/lst.full")
       fi
       while IFS='|' read -r rel dest disp opt; do
         if [ "$rel" = "@brewfile" ]; then tgt="$DEST_HOME/Brewfile"; else tgt="$DEST_HOME/$rel"; fi
         # ¿viene este elemento en el respaldo?
-        if [ -n "$lst" ]; then
+        if [ "${k#carpeta:}" != "$k" ]; then : # el archivo entero es esa carpeta; tar escribe los acentos de otra forma
+        elif [ -n "$lst" ]; then
           if [ "$k" = claude ] && [ -n "$FULL_ARCH" ]; then pre="Claudio/"; else pre=""; fi
           if ! grep -qF "/$pre$dest" <<< "$lst"; then continue; fi
         elif [ -n "$FULL_DIR" ]; then
@@ -1053,23 +1176,40 @@ cmd_restaurar() {
 
   # --- Restaurar ---
   fase "[4/4] ♻️  Restaurando"
+  local rc INCOMPLETO=0
   if [ -n "$FULL_ARCH" ]; then
     mkdir -p "$TMPD/xfull"
-    tar -xzf "$FULL_ARCH" -C "$TMPD/xfull" 2>>"$ERR_LOG" &
-    con_giro $! "Descomprimiendo el archivo completo (temporal)…"
-    wait $! || true
+    rc=0
+    descomprimir "$FULL_ARCH" "$TMPD/xfull" "el archivo completo (temporal)" || rc=$?
+    if [ "$rc" -eq 1 ]; then error "El archivo está dañado o no hay espacio para descomprimirlo. No se tocó nada."; exit 1; fi
+    if [ "$rc" -eq 2 ]; then aviso "No se pudo descomprimir algo del respaldo."; INCOMPLETO=1; fi
     top=$(ls "$TMPD/xfull" | head -1)
     FULL_DIR="$TMPD/xfull/$top"
   fi
-  local OKS=() OMIT=() ANTES_LIST=() FALLAS=0 BREW_OK=0 PERMS_MSG="" src base rel dest disp opt tgt ant rc pid
+  local OKS=() OMIT=() ANTES_LIST=() FALLAS=$INCOMPLETO BREW_OK=0 PERMS_MSG="" src base rel dest disp opt tgt ant pid
   for k in "${RESTA_KEYS[@]}"; do
     i=$(idx_sec "$k")
     # directorio que contiene los destinos de esta sección
     if [ -n "${SRC_ARCH[$i]}" ]; then
       mkdir -p "$TMPD/x$i"
-      tar -xzf "${SRC_ARCH[$i]}" -C "$TMPD/x$i" 2>>"$ERR_LOG" &
-      con_giro $! "Descomprimiendo ${SEC_NOMS[$i]}…"
-      wait $! || true
+      if ! abrir_archivo "${SRC_ARCH[$i]}"; then
+        printf '  %s✖ %s: no se pudo descifrar (está dañado o tiene otra contraseña). No se tocó nada de esa sección%s\n' "$ROJO" "${SEC_NOMS[$i]}" "$NC"
+        FALLAS=$((FALLAS + 1))
+        continue
+      fi
+      rc=0
+      descomprimir "$ABIERTO" "$TMPD/x$i" "${SEC_NOMS[$i]}" || rc=$?
+      cerrar_archivo
+      if [ "$rc" -eq 1 ]; then
+        printf '  %s✖ %s: el archivo está dañado o no hay espacio. No se tocó nada de esa sección%s\n' "$ROJO" "${SEC_NOMS[$i]}" "$NC"
+        FALLAS=$((FALLAS + 1))
+        rm -rf "$TMPD/x$i"
+        continue
+      fi
+      if [ "$rc" -eq 2 ]; then
+        printf '  %s⚠ %s: algo no se pudo descomprimir; se restaura lo demás%s\n' "$AMAR" "${SEC_NOMS[$i]}" "$NC"
+        FALLAS=$((FALLAS + 1))
+      fi
       base="$TMPD/x$i/$(ls "$TMPD/x$i" | head -1)"
     elif [ "$k" = claude ]; then base="$FULL_DIR/Claudio"
     else base=$FULL_DIR; fi
@@ -1093,7 +1233,11 @@ cmd_restaurar() {
       else
         if [ -e "$tgt" ] || [ -L "$tgt" ]; then
           ant=$(nombre_antes "$tgt")
-          mv "$tgt" "$ant"
+          if ! apartar "$tgt" "$ant"; then
+            printf '  %s✖ %s: no se pudo apartar lo que ya tienes; se deja como está%s\n' "$ROJO" "$disp" "$NC"
+            FALLAS=$((FALLAS + 1))
+            continue
+          fi
           ANTES_LIST+=("$ant")
         fi
         ditto "$src" "$tgt" 2>>"$ERR_LOG" & pid=$!
@@ -1399,7 +1543,7 @@ menu_ver() {
     tam=$(du -sh "$f" 2>/dev/null | awk '{print $1}')
     printf '  %s📁 %s%s  %s%s%s\n' "$CIAN" "$(basename "$f")" "$NC" "$GRIS" "$tam" "$NC"
     if [ -d "$f" ]; then
-      for n in "$f"/*.tar.gz; do if [ -f "$n" ]; then printf '       %s%s%s\n' "$GRIS" "$(basename "$n")" "$NC"; fi; done
+      for n in "$f"/*.tar.gz "$f"/*.tar.gz.age; do if [ -f "$n" ]; then printf '       %s%s%s\n' "$GRIS" "$(basename "$n")" "$NC"; fi; done
     fi
   done
   return 0
@@ -1407,6 +1551,7 @@ menu_ver() {
 
 menu_restaurar() {
   local ops=() f i k sel="" args=() ORIG rutalibre
+  CARPETAS_PEDIDAS="" # las lee cmd_restaurar
   elegir_lugar "🔎 ¿Dónde está el respaldo?" || { echo "Cancelado."; return; }
   listar_respaldos "$LUGAR"
   for f in ${RESP_RUTAS[@]+"${RESP_RUTAS[@]}"}; do ops+=("$(basename "$f")"); done
@@ -1423,25 +1568,35 @@ menu_restaurar() {
   fi
   if [ ! -e "$ORIG" ]; then error "No existe: $ORIG"; return; fi
 
+  CARPETA_ARCH=()
+  if [ -d "$ORIG" ]; then agregar_carpetas "$ORIG"; fi
   # secciones presentes en el respaldo (carpeta seccionada: por nombre de archivo; si no, todas)
   local n=${#SEC_KEYS[@]}
   MULTI_ON=(); MULTI_BLOQ=(); ops=()
   for ((i = 0; i < n; i++)); do
     k=${SEC_KEYS[$i]}
     MULTI_ON[$i]=1; MULTI_BLOQ[$i]=0
-    if [ -d "$ORIG" ] && ls "$ORIG"/*.tar.gz >/dev/null 2>&1 && ! ls "$ORIG/${SEC_NOMS[$i]}-"*.tar.gz >/dev/null 2>&1; then
+    if [ -d "$ORIG" ] && ls "$ORIG"/*.tar.gz* >/dev/null 2>&1 && ! ls "$ORIG/${SEC_NOMS[$i]}-"*.tar.gz* >/dev/null 2>&1; then
       MULTI_ON[$i]=0; MULTI_BLOQ[$i]=1
     fi
+    case "$k" in
+      carpeta:*) if [ -n "${CARPETA_ARCH[$i]:-}" ]; then MULTI_ON[$i]=1; MULTI_BLOQ[$i]=0; else MULTI_ON[$i]=0; MULTI_BLOQ[$i]=1; fi ;;
+    esac
     ops+=("$(printf '%-10s' "${SEC_NOMS[$i]}")")
   done
   # orden de restauración visual no importa: el script restaura en su orden
   menu_multi "🗂  ¿Qué secciones restauro?" "${ops[@]}"
   [ "$MULTI_OK" -eq 1 ] || { echo "Cancelado."; return; }
   for ((i = 0; i < n; i++)); do
-    if [ "${MULTI_ON[$i]}" -eq 1 ]; then sel="$sel${sel:+,}${SEC_KEYS[$i]}"; fi
+    if [ "${MULTI_ON[$i]}" -ne 1 ]; then continue; fi
+    case "${SEC_KEYS[$i]}" in
+      carpeta:*) CARPETAS_PEDIDAS="$CARPETAS_PEDIDAS${CARPETAS_PEDIDAS:+$'\n'}${SEC_KEYS[$i]}" ;;
+      *) sel="$sel${sel:+,}${SEC_KEYS[$i]}" ;;
+    esac
   done
-  if [ -z "$sel" ]; then echo "No marcaste nada."; return; fi
-  args=("$ORIG" --solo "$sel")
+  if [ -z "$sel$CARPETAS_PEDIDAS" ]; then echo "No marcaste nada."; return; fi
+  args=("$ORIG")
+  if [ -n "$sel" ]; then args+=(--solo "$sel"); fi
 
   menu_unico "⚙️  Si algo ya existe en el destino…" \
     "Reemplazar (lo actual se mueve a .antes-FECHA-HORA, no se borra)" \

@@ -64,6 +64,8 @@ pub struct Settings {
     pub destination: Option<Destination>,
     /// Folders that the user added.
     pub folders: Vec<Id>,
+    /// New backups have a password. It is in the Keychain, not here.
+    pub encrypts: bool,
     /// Unix time of the last backup that ended well.
     pub last_backup: Option<u64>,
 }

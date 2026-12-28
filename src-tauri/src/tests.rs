@@ -33,7 +33,7 @@ fn mode(path: &Path, mode: u32) {
 }
 
 fn closed() -> Tools {
-    Tools { open: |_| Open::default(), brew: None, trash: crate::fictional_trash, app: None }
+    Tools { open: |_| Open::default(), brew: None, secrets: crate::FICTIONAL_SECRETS, trash: crate::fictional_trash, app: None }
 }
 
 impl Mac {
@@ -162,6 +162,10 @@ fn says_what_it_could_not_read_and_saves_the_rest() {
     let mac = Mac::new();
     put(mac.home.join("Sites/app/secret"), "x");
     mode(&mac.home.join("Sites/app/secret"), 0);
+    // They come after and before it, in the same folder and in others.
+    for name in ["app/a", "app/z", "app/deep/z", "a/a", "z/z", "blog/secret.txt"] {
+        put(mac.home.join("Sites").join(name), "x");
+    }
     fs::create_dir(mac.home.join("Sites/closed")).unwrap();
     mode(&mac.home.join("Sites/closed"), 0);
     // A socket is not worth a warning.
@@ -184,6 +188,32 @@ fn says_what_it_could_not_read_and_saves_the_rest() {
     notes.sort();
     assert_eq!((sites.note_count, notes), (2, vec!["~/Sites/app/secret".to_owned(), "~/Sites/closed".to_owned()]));
     assert!(engine.settings().unwrap().last_backup.is_none());
+
+    let archive = fs::read_dir(report.path.unwrap()).unwrap().map(|one| one.unwrap().path());
+    let archive = archive.into_iter().find(|path| path.to_string_lossy().contains("Sites-")).unwrap();
+    let list = Command::new("/usr/bin/tar").arg("-tf").arg(archive).output().unwrap();
+    let list = String::from_utf8(list.stdout).unwrap();
+    for name in ["app/a", "app/z", "app/deep/z", "a/a", "z/z", "blog/secret.txt", "app/index.html"] {
+        assert!(list.lines().any(|line| line.ends_with(&format!("/Sites/{name}"))), "{name} is missing");
+    }
+}
+
+#[test]
+fn sees_what_changed_after_measuring() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    engine.measure(&|_| {});
+    fs::create_dir_all(mac.home.join("Sites/later")).unwrap();
+    put(mac.home.join("Sites/new\nline"), "x");
+    mode(&mac.home.join("Sites/new\nline"), 0);
+    mode(&mac.home.join("Sites/later"), 0);
+    fs::remove_dir_all(mac.home.join(".config")).unwrap();
+    symlink("/Volumes/not here/config", mac.home.join(".config")).unwrap();
+    let report = back_up(&engine, &[Id::Sites, Id::Home]);
+    mode(&mac.home.join("Sites/later"), 0o755);
+    assert_eq!(states(&report), [State::Warned, State::Warned]);
+    assert_eq!(report.sections[0].note_count, 2, "{report:?}");
+    assert_eq!(report.sections[1].notes, ["~/.config"]);
 }
 
 #[test]
@@ -590,6 +620,18 @@ fn own_folders_go_and_come_back() {
     assert!(restore(&fresh, &ids, Mode::Replace, false).is_whole());
     assert!(same(&mac.home.join("Work"), &new.join("Work")));
 
+    // tar writes the accents in another way.
+    let id = fresh.backups().unwrap()[0].id.clone();
+    let accents = *ids.iter().find(|id| **id == Id::own("Work/Películas").unwrap()).unwrap();
+    let report = fresh.restore(&id, &[accents], None, Mode::Check, false, &mut |_| {}).unwrap();
+    assert_eq!((states(&report), report.sections[0].files), (vec![State::Good], 1));
+    let page = fresh.open_files(&id, accents, &mut |_| {}).unwrap();
+    assert_eq!(page.entries.iter().map(|one| one.name.as_str()).collect::<Vec<_>>(), ["c.txt"]);
+    fs::remove_file(new.join("Work/Películas/c.txt")).unwrap();
+    let picks = [page.entries[0].index];
+    assert!(fresh.restore(&id, &[], Some(&picks), Mode::Replace, false, &mut |_| {}).unwrap().is_whole());
+    assert_eq!(fs::read_to_string(new.join("Work/Películas/c.txt")).unwrap(), "other");
+
     // The script knows them too.
     let with_script = mac.nas.with_file_name("script");
     let mut script = Command::new("/bin/bash");
@@ -727,4 +769,156 @@ fn remembers_what_it_did() {
     let events = again.history();
     assert_eq!(events.iter().map(|one| one.job).collect::<Vec<_>>(), [crate::history::Job::Check, crate::history::Job::Backup]);
     assert_eq!(events[1].sections[0].state, State::Verified);
+}
+
+const PASSWORD: &str = "olas y ñandúes 2026";
+
+#[test]
+fn a_backup_with_password_goes_and_comes_back() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    assert_eq!(engine.set_password("short").err().unwrap().code, "short_password");
+    assert!(engine.set_password(PASSWORD).unwrap().encrypts);
+    // It is only in the Keychain.
+    let settings = mac.home.join("Library/Application Support/BackupVLv/settings.json");
+    assert!(!fs::read_to_string(settings).unwrap().contains("olas"));
+
+    let saved = back_up(&engine, &all());
+    assert!(states(&saved).iter().all(|state| *state == State::Verified), "{saved:?}");
+    let folder = saved.path.unwrap();
+    for name in names(&folder) {
+        assert!(name.ends_with(".tar.gz.age"), "{name}");
+        assert!(fs::read(folder.join(&name)).unwrap().starts_with(b"age-encryption.org/v1\n-> scrypt "));
+        assert_eq!(fs::metadata(folder.join(&name)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // On this Mac nobody asks for it.
+    let backup = engine.backups().unwrap().remove(0);
+    assert!(backup.encrypted);
+    fs::remove_dir_all(mac.home.join("Sites")).unwrap();
+    assert!(engine.existing(&backup.id, &[Id::Sites], None, false).unwrap().is_empty());
+    let report = engine.restore(&backup.id, &[Id::Sites], None, Mode::Replace, false, &mut |_| {}).unwrap();
+    assert_eq!(states(&report), [State::Restored]);
+    assert_eq!(fs::read_to_string(mac.home.join("Sites/app/index.html")).unwrap(), "<p>hola");
+
+    // Another Mac does not have it.
+    let other = Mac::new();
+    let engine = other.engine();
+    let backup = engine.look_in(&folder).unwrap().remove(0);
+    let ids = [Id::Ssh, Id::Desktop];
+    assert_eq!(engine.existing(&backup.id, &ids, None, false).unwrap_err().code, "locked");
+    assert_eq!(engine.open_files(&backup.id, Id::Ssh, &mut |_| {}).unwrap_err().code, "locked");
+    assert_eq!(engine.restore(&backup.id, &ids, None, Mode::Check, false, &mut |_| {}).unwrap_err().code, "locked");
+    assert!(!engine.is_running());
+    assert_eq!(engine.unlock(&backup.id, &ids, "not this one".into()).unwrap_err().code, "wrong_password");
+    engine.unlock(&backup.id, &ids, PASSWORD.into()).unwrap();
+    assert_eq!(engine.open_files(&backup.id, Id::Desktop, &mut |_| {}).unwrap().entries.len(), 1);
+    let report = engine.restore(&backup.id, &all(), None, Mode::Check, false, &mut |_| {}).unwrap();
+    assert!(states(&report).iter().all(|state| *state == State::Good), "{report:?}");
+
+    // One changed byte is enough to notice.
+    let desktop = folder.join(names(&folder).into_iter().find(|name| name.starts_with("Desktop")).unwrap());
+    let mut bytes = fs::read(&desktop).unwrap();
+    let last = bytes.len() - 20;
+    bytes[last] ^= 1;
+    fs::write(&desktop, bytes).unwrap();
+    let report = engine.restore(&backup.id, &[Id::Desktop], None, Mode::Replace, false, &mut |_| {}).unwrap();
+    assert_eq!((states(&report), reasons(&report)), (vec![State::Failed], vec![Some("damaged")]));
+    assert_eq!(fs::read_to_string(other.home.join("Desktop/nota.txt")).unwrap(), "hola");
+
+    // If even its start is damaged, the other sections can still be restored.
+    let first = folder.join(names(&folder).into_iter().find(|name| name.starts_with("Claudio")).unwrap());
+    fs::write(first, "nothing").unwrap();
+    let engine = other.engine();
+    engine.look_in(&folder).unwrap();
+    let ids = [Id::Claude, Id::Ssh];
+    assert_eq!(engine.existing(&backup.id, &ids, None, false).unwrap_err().code, "locked");
+    engine.unlock(&backup.id, &ids, PASSWORD.into()).unwrap();
+    let report = engine.restore(&backup.id, &ids, None, Mode::Check, false, &mut |_| {}).unwrap();
+    assert_eq!(report.sections.iter().filter(|one| one.state == State::Good).count(), 1);
+    assert!(reasons(&report).contains(&Some("damaged")));
+}
+
+#[test]
+fn never_saves_without_the_password_that_the_user_asked_for() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    engine.set_password(PASSWORD).unwrap();
+    fs::remove_file(mac.home.join(crate::DEMO_KEYCHAIN)).unwrap();
+    assert_eq!(engine.back_up(&[Id::Ssh], &mut |_| {}).unwrap_err().code, "no_password");
+    assert!(names(&mac.nas).is_empty());
+
+    engine.set_password(PASSWORD).unwrap();
+    let first = back_up(&engine, &[Id::Ssh]).path.unwrap();
+    assert!(!engine.remove_password().unwrap().encrypts);
+    // The same section without a password does not go next to the other one.
+    assert_ne!(back_up(&engine, &[Id::Ssh]).path.unwrap(), first);
+    let mut encrypted: Vec<_> = engine.backups().unwrap().iter().map(|one| one.encrypted).collect();
+    encrypted.sort();
+    assert_eq!(encrypted, [false, true]);
+
+    // Two passwords in one folder: this Mac remembers both.
+    engine.set_password("another password").unwrap();
+    assert_eq!(back_up(&engine, &[Id::Desktop]).path.unwrap(), first);
+    let id = engine.backups().unwrap().into_iter().find(|one| one.sections.as_ref().unwrap().len() == 2).unwrap().id;
+    let both = [Id::Desktop, Id::Ssh];
+    let report = engine.restore(&id, &both, None, Mode::Check, false, &mut |_| {}).unwrap();
+    assert_eq!(states(&report), [State::Good, State::Good]);
+
+    // Another one that knows only one of them: the other section says so, and then it asks.
+    fs::remove_file(mac.home.join(crate::DEMO_KEYCHAIN)).unwrap();
+    let engine = mac.engine();
+    engine.backups().unwrap();
+    engine.unlock(&id, &both, PASSWORD.into()).unwrap();
+    let report = engine.restore(&id, &[Id::Ssh], None, Mode::Check, false, &mut |_| {}).unwrap();
+    assert_eq!(states(&report), [State::Good]);
+    assert_eq!(engine.restore(&id, &both, None, Mode::Check, false, &mut |_| {}).unwrap_err().code, "locked");
+    engine.unlock(&id, &both, "another password".into()).unwrap();
+    let report = engine.restore(&id, &both, None, Mode::Check, false, &mut |_| {}).unwrap();
+    assert_eq!(states(&report), [State::Good, State::Good]);
+}
+
+#[test]
+fn a_chosen_hard_link_comes_with_its_content() {
+    let mac = Mac::new();
+    put(mac.home.join("Sites/links/one"), "same");
+    fs::hard_link(mac.home.join("Sites/links/one"), mac.home.join("Sites/links/two")).unwrap();
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Sites]);
+    let id = newest(&engine);
+    for name in ["one", "two"] {
+        engine.open_files(&id, Id::Sites, &mut |_| {}).unwrap();
+        let page = engine.browse(None, name).unwrap();
+        fs::remove_dir_all(mac.home.join("Sites")).unwrap();
+        let report = engine.restore(&id, &[], Some(&[page.entries[0].index]), Mode::Replace, false, &mut |_| {}).unwrap();
+        assert_eq!(states(&report), [State::Restored], "{report:?}");
+        assert_eq!(names(&mac.home.join("Sites/links")), [name]);
+        assert_eq!(fs::read_to_string(mac.home.join("Sites/links").join(name)).unwrap(), "same");
+    }
+}
+
+#[test]
+fn merging_in_a_folder_of_another_disk_keeps_the_older_ones_there() {
+    let mac = Mac::new();
+    let image = mac.nas.with_file_name("disk.dmg");
+    let at = mac.nas.with_file_name("disk");
+    let run = |args: &[&str]| Command::new("/usr/bin/hdiutil").args(args).output().unwrap().status.success();
+    let (image, mount) = (image.to_str().unwrap(), at.to_str().unwrap());
+    assert!(run(&["create", "-size", "20m", "-fs", "APFS", "-volname", "vlv-merge", image]));
+    let engine = mac.engine();
+    back_up(&engine, &[Id::Sites]);
+    let id = newest(&engine);
+    assert!(run(&["attach", image, "-mountpoint", mount, "-nobrowse"]));
+    let there = at.join("Sites");
+    put(there.join("app/index.html"), "older");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(9999);
+    fs::File::options().write(true).open(there.join("app/index.html")).unwrap().set_modified(long_ago).unwrap();
+    fs::remove_dir_all(mac.home.join("Sites")).unwrap();
+    symlink(&there, mac.home.join("Sites")).unwrap();
+    let report = engine.restore(&id, &[Id::Sites], None, Mode::Merge, false, &mut |_| {}).unwrap();
+    let new = fs::read_to_string(there.join("app/index.html")).unwrap();
+    let kept = names(&at).into_iter().find(|name| name.starts_with("Sites.antes-"));
+    let old = kept.map(|name| fs::read_to_string(at.join(name).join("app/index.html")).unwrap());
+    assert!(run(&["detach", mount, "-force"]));
+    assert_eq!((states(&report), new, old), (vec![State::Restored], "<p>hola".into(), Some("older".into())), "{report:?}");
 }

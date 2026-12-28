@@ -28,6 +28,8 @@ export interface Snapshot {
   sections: Section[];
   /** Unix time. */
   lastBackup: number | null;
+  /** New backups have a password. */
+  encrypts: boolean;
 }
 
 export interface Destination {
@@ -100,6 +102,8 @@ export interface Backup {
   place: string;
   /** 0 if it is an unpacked folder. */
   bytes: number;
+  /** It has a password. */
+  encrypted: boolean;
   /** `null` if it has to be read to know. */
   sections: { id: Section; bytes: number | null }[] | null;
 }

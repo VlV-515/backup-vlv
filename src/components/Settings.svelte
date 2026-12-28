@@ -44,6 +44,11 @@
           <Switch label={t('skipRebuildable')} on={settings.skipRebuildable} onchange={app.skipRebuildable} />
         </div>
         <div class="row">
+          <div class="grow"><div class="title">{t('password')}</div><div class="small muted">{t(app.encrypts ? 'passwordOn' : 'passwordOff')}</div></div>
+          {#if app.encrypts}<button class="plain" onclick={app.askPassword}>{t('changePassword')}</button>{/if}
+          <Switch label={t('password')} on={app.encrypts} onchange={app.encrypts ? app.removePassword : app.askPassword} />
+        </div>
+        <div class="row">
           <div class="grow"><div class="title">{t('access')}</div><div class="small muted">{t(app.access ? 'accessOn' : 'accessOff')}</div></div>
           {#if !app.access}<button class="plain" onclick={() => app.openPage('disk_access')}>{t('openSettings')}</button>{/if}
         </div>

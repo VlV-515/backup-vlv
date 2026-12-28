@@ -7,8 +7,8 @@
   import Segmented from './Segmented.svelte';
 
   let list = $state<'backups' | 'history'>('backups');
-  const what = ({ sections, bytes, place }: Backup) =>
-    [sections ? count('oneSection', 'sections', sections.length) : t('singleFile'), bytes ? size(bytes) : '', place].filter(Boolean).join(' · ');
+  const what = ({ sections, bytes, place, encrypted }: Backup) =>
+    [sections ? count('oneSection', 'sections', sections.length) : t('singleFile'), bytes ? size(bytes) : '', encrypted ? t('withPassword') : '', place].filter(Boolean).join(' · ');
 </script>
 
 <div class="page">

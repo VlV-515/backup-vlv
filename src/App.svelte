@@ -9,6 +9,7 @@
   import ErrorNotice from './components/ErrorNotice.svelte';
   import Files from './components/Files.svelte';
   import LeavingDialog from './components/LeavingDialog.svelte';
+  import PasswordDialog from './components/PasswordDialog.svelte';
   import Ready from './components/Ready.svelte';
   import Restore from './components/Restore.svelte';
   import Running from './components/Running.svelte';
@@ -48,6 +49,7 @@
   {/if}
   {#if app.confirming}<ConfirmDialog there={app.confirming} />{/if}
   {#if app.cleaning}<CleanDialog old={app.cleaning.old} keep={app.cleaning.keep} />{/if}
+  {#if app.password}<PasswordDialog kind={app.password.kind} wrong={app.password.wrong} />{/if}
   {#if app.leaving}<LeavingDialog />{/if}
   {#if app.error}<ErrorNotice error={app.error} />{/if}
 {/await}

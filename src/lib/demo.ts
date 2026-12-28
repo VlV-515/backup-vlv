@@ -25,6 +25,11 @@ export function demo(): Api {
   const open = { brave: has('brave'), claude: has('claude'), claudeCode: has('claude') };
   const blank = { archived: 0, files: 0, reason: null, detail: '', notes: [], noteCount: 0, noBrewfile: false, kept: [], leftOut: 0 };
   let stopped = false;
+  let encrypts = has('password');
+  let locked = has('locked');
+  const check = () => {
+    if (locked) throw { code: 'locked', detail: '' };
+  };
   let lastBackup: number | null = has('first') ? null : Date.now() / 1000 - 12 * 86_400;
   const spanish = settings.language === 'es';
   const nas: Destination = { name: spanish ? 'nas-casa › respaldos' : 'home-nas › backups', kind: 'network', connected: true, free: has('tight') ? 9e9 : 1.8e12, canConnect: true };
@@ -38,9 +43,9 @@ export function demo(): Api {
   const total = (list: Section[]) => list.reduce((sum, id) => sum + sizes[id] * 0.69, 0);
   const few: Section[] = ['ssh', 'home'];
   let backups: Backup[] = has('first') || has('empty') ? [] : [
-    { id: 'a', date: '2026-12-15', number: 2, time: Date.now() / 1000 - 12 * 86_400, place: nas.name, bytes: total(few), sections: parts(few) },
-    { id: 'b', date: '2026-12-15', number: null, time: Date.now() / 1000 - 12 * 86_400 - 9000, place: nas.name, bytes: total(sections), sections: parts(sections) },
-    { id: 'c', date: '2026-09-02', number: null, time: Date.now() / 1000 - 116 * 86_400, place: '~/Downloads', bytes: 19.3e9, sections: null },
+    { id: 'a', date: '2026-12-15', number: 2, time: Date.now() / 1000 - 12 * 86_400, place: nas.name, bytes: total(few), encrypted: has('password') || has('locked'), sections: parts(few) },
+    { id: 'b', date: '2026-12-15', number: null, time: Date.now() / 1000 - 12 * 86_400 - 9000, place: nas.name, bytes: total(sections), encrypted: has('password') || has('locked'), sections: parts(sections) },
+    { id: 'c', date: '2026-09-02', number: null, time: Date.now() / 1000 - 116 * 86_400, place: '~/Downloads', bytes: 19.3e9, encrypted: false, sections: null },
   ];
   if (has('full')) backups = backups.slice(1);
   if (has('single')) backups = backups.slice(-1);
@@ -58,7 +63,7 @@ export function demo(): Api {
   };
   const load = async () => {
     if (broken) throw { code: 'settings', detail: 'expected value at line 1 column 1' };
-    return { settings: { ...settings }, sections, lastBackup };
+    return { settings: { ...settings }, sections, lastBackup, encrypts };
   };
 
   return {
@@ -92,8 +97,8 @@ export function demo(): Api {
     },
     showBackup: async () => {},
     chooseTarget: async () => '~/Desktop/restored',
-    existing: async (_, ids, picks, elsewhere) => (elsewhere ? [] : picks ? [{ id: 'sites', paths: picks.map((index) => `~/Sites/${[entries[index].inside, entries[index].name].filter(Boolean).join('/')}`) }] : ids.map((id) => ({ id, paths: id === 'home' ? ['~/.zshrc', '~/.gitconfig', '~/.config'] : [`~/${id === 'ssh' ? '.ssh' : id === 'claude' ? '.claude' : id[0].toUpperCase() + id.slice(1)}`] }))),
-    openFiles: async () => (await read(), { entries: entries.filter((one) => !one.inside), more: 0 }),
+    existing: async (_, ids, picks, elsewhere) => (check(), elsewhere ? [] : picks ? [{ id: 'sites', paths: picks.map((index) => `~/Sites/${[entries[index].inside, entries[index].name].filter(Boolean).join('/')}`) }] : ids.map((id) => ({ id, paths: id === 'home' ? ['~/.zshrc', '~/.gitconfig', '~/.config'] : [`~/${id === 'ssh' ? '.ssh' : id === 'claude' ? '.claude' : id[0].toUpperCase() + id.slice(1)}`] }))),
+    openFiles: async () => (check(), await read(), { entries: entries.filter((one) => !one.inside), more: 0 }),
     browse: async (folder, words) => {
       const at = folder === null ? '' : [entries[folder].inside, entries[folder].name].filter(Boolean).join('/');
       return { entries: entries.filter((one) => (words ? one.name.normalize('NFD').includes(words) : one.inside === at)), more: 0 };
@@ -108,9 +113,17 @@ export function demo(): Api {
     },
     addFolder: async () => ((sections = [...sections.filter((id) => id !== own), own]), load()),
     removeFolder: async (id) => ((sections = sections.filter((one) => one !== id)), load()),
+    setPassword: async () => ((encrypts = true), load()),
+    removePassword: async () => ((encrypts = false), load()),
+    unlock: async (_, __, password) => {
+      await wait(500);
+      if (password !== 'demo1234') throw { code: 'wrong_password', detail: '' };
+      locked = false;
+    },
     askToNotify: async () => {},
     notify: async () => {},
     restore: async (_, all, picks, mode, elsewhere) => {
+      check();
       const ids: Section[] = picks ? ['sites'] : all;
       stopped = false;
       const started = Date.now() / 1000;

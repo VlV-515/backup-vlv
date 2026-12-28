@@ -42,6 +42,11 @@ export interface Api {
   /** Asks for a folder. `null` if the user closed the dialog. */
   addFolder(): Promise<Snapshot | null>;
   removeFolder(id: Section): Promise<Snapshot>;
+  /** For every backup from now on. */
+  setPassword(password: string): Promise<Snapshot>;
+  removePassword(): Promise<Snapshot>;
+  /** Tries the password of a backup. Rust remembers it until the app quits. */
+  unlock(id: string, ids: Section[], password: string): Promise<void>;
   askToNotify(): Promise<void>;
   /** Does nothing if the user is looking at the app. */
   notify(title: string, text: string): Promise<void>;
@@ -85,6 +90,9 @@ const real: Api = {
   cleanBackups: (keep, ids) => invoke('clean_backups', { keep, ids }),
   addFolder: () => invoke('add_folder'),
   removeFolder: (id) => invoke('remove_folder', { id }),
+  setPassword: (password) => invoke('set_password', { password }),
+  removePassword: () => invoke('remove_password'),
+  unlock: (id, ids, password) => invoke('unlock', { id, ids, password }),
   askToNotify: () => invoke('ask_to_notify'),
   notify: (title, text) => invoke('notify', { title, text }),
   restore: (id, ids, picks, mode, elsewhere) => invoke('restore', { id, ids, picks, mode, elsewhere }),

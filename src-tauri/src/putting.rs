@@ -122,15 +122,17 @@ pub struct Merged {
 }
 
 /// Adds what is missing and updates what is older. Newer files stay.
-pub fn merge(new: &Path, at: &Path, stamp: &str) -> Result<Merged> {
+/// If it fails in the middle, `merged` says what it did.
+pub fn merge(new: &Path, at: &Path, stamp: &str, merged: &mut Merged) -> Result<()> {
     if let Some(parent) = at.parent() {
         std::fs::create_dir_all(parent).map_err(failed)?;
     }
-    let mut merged = Merged::default();
-    let old = aside(at, stamp);
-    join(new, at, &old, &mut merged)?;
+    // If the place is a symlink to a folder of another disk, what was there stays on that disk.
+    let real = if new.is_dir() && at.is_dir() { at.canonicalize().map_err(failed)? } else { at.to_path_buf() };
+    let old = aside(&real, stamp);
+    let done = join(new, at, &old, merged);
     merged.old = is_there(&old).then_some(old);
-    Ok(merged)
+    done
 }
 
 fn join(new: &Path, at: &Path, old: &Path, merged: &mut Merged) -> Result<()> {
@@ -161,8 +163,9 @@ fn join(new: &Path, at: &Path, old: &Path, merged: &mut Merged) -> Result<()> {
     if let Some(parent) = old.parent() {
         std::fs::create_dir_all(parent).map_err(failed)?;
     }
-    if let Err(error) = shift(at, old) {
-        if failed_alone(&error) {
+    // Never a copy: it would stay in both places.
+    if let Err(error) = std::fs::rename(at, old) {
+        if failed_alone(&error) || error.kind() == ErrorKind::CrossesDevices {
             merged.stayed.push(at.to_path_buf());
             return Ok(());
         }
@@ -305,7 +308,8 @@ mod tests {
         put(at.join("clash"), "mine", 100);
         put(new.join("clash/file"), "backup", 0);
         guard(&at);
-        let merged = merge(&new, &at, "1").unwrap();
+        let mut merged = Merged::default();
+        merge(&new, &at, "1", &mut merged).unwrap();
         free(&at);
         let read = |name: &str| text(at.join(name));
         assert_eq!([read("deep/newer"), read("deep/older"), read("deep/missing")], ["mine", "backup", "backup"]);

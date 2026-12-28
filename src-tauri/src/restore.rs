@@ -2,9 +2,10 @@
 
 use crate::archive::{END, literal, lock, read_complaints, trailing_zeros};
 use crate::backup::Tools;
+use crate::crypto::{self, Opened, Password};
 use crate::error::{AppError, Result};
 use crate::files::Listing;
-use crate::library::{BREWFILE, Catalog, Found, Kind, inner, items_of, name_of};
+use crate::library::{BREWFILE, Catalog, Found, Kind, inner, items_of, name_of, rest_of};
 use crate::place::Place;
 use crate::progress::{Progress, Report, Run, State, now};
 use crate::putting;
@@ -55,6 +56,8 @@ pub struct Plan<'a> {
     pub target: &'a Path,
     /// Only these paths of the only section, and not all of it.
     pub picks: Option<&'a [String]>,
+    /// For the archives that have one.
+    pub passwords: &'a [Password],
 }
 
 /// A path inside the backup, and where it goes in the home folder.
@@ -66,10 +69,8 @@ fn pairs(id: Id, picks: Option<&[String]>, is_full: bool) -> Vec<Pair> {
         return items_of(id).map(|(item, path)| (inner(id, item, is_full), path.to_owned())).collect();
     };
     let of = |pick: &String| {
-        items_of(id).find_map(|(item, path)| {
-            let rest = pick.strip_prefix(&inner(id, item, is_full))?;
-            (rest.is_empty() || rest.starts_with('/')).then(|| (pick.clone(), format!("{path}{rest}")))
-        })
+        items_of(id)
+            .find_map(|(item, path)| rest_of(&inner(id, item, is_full), pick).map(|rest| (pick.clone(), format!("{path}{rest}"))))
     };
     picks.iter().filter_map(of).collect()
 }
@@ -96,13 +97,13 @@ pub fn existing(place: &Place, target: &Path, sections: &[Id], picks: Option<&[S
 
 /// What tar receives.
 enum Source<'a> {
-    Archive(&'a Path),
+    Archive(&'a Path, &'a [Password]),
     /// A folder that was already unpacked, and which of its parts.
     Folder(&'a Path, Vec<String>),
 }
 
 enum Stream {
-    Archive(Box<MultiGzDecoder<BufReader<Tracked>>>),
+    Archive(Box<MultiGzDecoder<BufReader<Opened<Tracked>>>>),
     Folder(ChildStdout),
 }
 
@@ -145,10 +146,10 @@ fn pump(
     let read = Arc::new(AtomicU64::new(0));
     let mut packer: Option<Child> = None;
     let (mut stream, length) = match source {
-        Source::Archive(path) => {
-            let file = File::open(path).map_err(damaged)?;
-            let length = file.metadata().map_err(damaged)?.len();
-            let reader = BufReader::with_capacity(CHUNK, Tracked(file, read.clone()));
+        Source::Archive(path, passwords) => {
+            let length = path.metadata().map_err(damaged)?.len();
+            let start = || Ok(Tracked(File::open(path)?, read.clone()));
+            let reader = BufReader::with_capacity(CHUNK, crypto::open(crypto::is_encrypted(path), passwords, start)?);
             (Stream::Archive(Box::new(MultiGzDecoder::new(reader))), length)
         }
         Source::Folder(folder, members) => {
@@ -286,16 +287,14 @@ pub fn read_files(
     backup: &Found,
     catalog: Option<&Catalog>,
     id: Id,
+    passwords: &[Password],
     stop: &AtomicBool,
     tell: &mut dyn FnMut(f64),
 ) -> Result<Listing> {
     let is_full = !matches!(backup.kind, Kind::Sections(_));
     let source = match &backup.kind {
-        Kind::Sections(archives) => {
-            let found = archives.iter().find(|(one, ..)| *one == id);
-            Source::Archive(&found.ok_or_else(|| AppError::new("missing", ""))?.1)
-        }
-        Kind::Archive => Source::Archive(&backup.path),
+        Kind::Sections(_) => Source::Archive(backup.archive_of(id).ok_or_else(|| AppError::new("missing", ""))?, passwords),
+        Kind::Archive => Source::Archive(&backup.path, &[]),
         Kind::Folder => Source::Folder(&backup.path, members(id, catalog)),
     };
     let mut listing = Listing::new(&backup.id, id, items_of(id).map(|(item, _)| inner(id, item, is_full)).collect());
@@ -320,7 +319,9 @@ pub fn read_catalog(backup: &Found, stop: &AtomicBool, tell: &mut dyn FnMut(f64)
             }
         }
         Kind::Archive => {
-            pump(&Source::Archive(&backup.path), None, stop, &mut |line| catalog.add(line, None), &mut |part, _| tell(part))?;
+            pump(&Source::Archive(&backup.path, &[]), None, stop, &mut |line| catalog.add(line, None), &mut |part, _| {
+                tell(part)
+            })?;
         }
         Kind::Folder => {
             catalog.top = backup.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -504,7 +505,7 @@ fn bring(
         only_these.extend(picks.iter().map(|pick| format!("*/{}", literal(pick))));
     }
     let source = match unit.source {
-        Some(path) => Source::Archive(path),
+        Some(path) => Source::Archive(path, plan.passwords),
         None => Source::Folder(&plan.backup.path, members.clone()),
     };
     // Next to its place, so that putting it there is only a change of name.
@@ -518,22 +519,30 @@ fn bring(
     let mut catalog = Catalog::default();
     let (moved_before, moving_before, begun) = (run.moved, run.moving, Instant::now());
     let count = left.len() as f64;
-    let complaints = pump(
-        &source,
-        stage
-            .as_ref()
-            .map(|stage| (stage.0.as_path(), if plan.picks.is_some() { only_these.as_slice() } else { members.as_slice() })),
-        stop,
-        &mut |line| catalog.add(line, only),
-        &mut |part, bytes| {
-            run.moved = moved_before + bytes;
-            run.moving = moving_before + begun.elapsed();
-            // With several sections in one archive, the bar goes over all of them.
-            let at = part * UNPACKING * count;
-            let current = (at as usize).min(left.len() - 1);
-            run.report(left[current], (at - current as f64).min(1.0), false);
-        },
-    )?;
+    let mut wanted = if plan.picks.is_some() { only_these } else { members.clone() };
+    let complaints = loop {
+        let complaints = pump(
+            &source,
+            stage.as_ref().map(|stage| (stage.0.as_path(), wanted.as_slice())),
+            stop,
+            &mut |line| catalog.add(line, only),
+            &mut |part, bytes| {
+                run.moved = moved_before + bytes;
+                run.moving = moving_before + begun.elapsed();
+                // With several sections in one archive, the bar goes over all of them.
+                let at = part * UNPACKING * count;
+                let current = (at as usize).min(left.len() - 1);
+                run.report(left[current], (at - current as f64).min(1.0), false);
+            },
+        )?;
+        // The content of a hard link is in another file, which was not chosen: everything is unpacked, and only
+        // what was chosen takes its place.
+        let is_lost = complaints.iter().any(|line| line.contains("Hard-link target"));
+        if !is_lost || wanted == members {
+            break complaints;
+        }
+        wanted.clone_from(&members);
+    };
 
     let share = unit.bytes / left.len() as u64;
     let Some(stage) = stage else {
@@ -596,8 +605,14 @@ fn put_section(
         }
         let at = plan.target.join(&path);
         let old = if plan.mode == Mode::Merge {
-            let merged = putting::merge(&new, &at, stamp)?;
+            let mut merged = putting::Merged::default();
+            let done = putting::merge(&new, &at, stamp, &mut merged);
             outcome.note(merged.stayed.iter().map(|path| plan.place.show(path)).collect());
+            if done.is_err() {
+                // What it already updated is there too.
+                outcome.kept.extend(merged.old.iter().map(|path| plan.place.show(path)));
+            }
+            done?;
             merged.old
         } else {
             putting::replace(&new, &at, stamp)?

@@ -1,6 +1,6 @@
 [package]
 name = "backup-vlv"
-version = "0.3.0"
+version = "0.4.0"
 description = "Free, open source backups for macOS, when you want them"
 authors = ["VlV"]
 license = "MIT"
@@ -36,6 +36,10 @@ objc2-foundation = "0.3"
 # Says that the backup ended. Already here because of Tauri.
 objc2-user-notifications = "0.3"
 block2 = "0.6"
+# Archives with a password, in a public format that other tools open.
+age = { version = "0.11", default-features = false }
+# Keeps that password in the Keychain.
+security-framework = { version = "3", default-features = false }
 
 [profile.release]
 lto = true
@@ -46,4 +50,16 @@ strip = true
 [profile.dev.package.flate2]
 opt-level = 3
 [profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
 opt-level = 3

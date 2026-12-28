@@ -144,6 +144,22 @@ pub fn remove_folder(engine: Shared, id: Id) -> Result<Snapshot> {
 }
 
 #[tauri::command(async)]
+pub fn set_password(engine: Shared, password: String) -> Result<Snapshot> {
+    engine.set_password(&password)
+}
+
+#[tauri::command(async)]
+pub fn remove_password(engine: Shared) -> Result<Snapshot> {
+    engine.remove_password()
+}
+
+/// Tries the password of a backup.
+#[tauri::command(async)]
+pub fn unlock(engine: Shared, id: String, ids: Vec<Id>, password: String) -> Result<()> {
+    engine.unlock(&id, &ids, password)
+}
+
+#[tauri::command(async)]
 pub fn ask_to_notify(engine: Shared) {
     if engine.can_notify() {
         macos::ask_to_notify();

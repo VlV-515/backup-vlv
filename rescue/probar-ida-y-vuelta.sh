@@ -51,4 +51,51 @@ echo "== Reemplazar guarda .antes =="
 echo otro > "$T/d3/.zshrc"
 R restaurar "$(ls -d "$FH/Downloads"/*/ | head -1)" --solo home --destino "$T/d3" --si >/dev/null 2>&1
 [ "$(cat "$T"/d3/.zshrc.antes-* | head -1)" = otro ] && echo "  ✔ .zshrc anterior conservado" || { echo "  ✖ falta .antes"; FALLAS=1; }
+
+revisa() { if [ "$1" = si ]; then echo "  ✔ $2"; else echo "  ✖ $2"; FALLAS=1; fi; }
+echo "== Un archivo sin permiso no deja fuera a los demás =="
+rm -rf "$FH/Downloads"/*
+for n in a b y z; do echo "$n" > "$FH/Sites/app/$n.txt"; done; mkdir -p "$FH/Sites/zz"; echo z > "$FH/Sites/zz/z"
+chmod 000 "$FH/Sites/app/b.txt"
+R respaldar --solo sites >/dev/null 2>&1 || true
+chmod 644 "$FH/Sites/app/b.txt"
+LISTA=$(tar -tzf "$FH/Downloads"/[0-9]*/Sites-*.tar.gz); r=si
+for n in app/a.txt app/y.txt app/z.txt app/index.html zz/z; do grep -q "/Sites/$n$" <<< "$LISTA" || r=no; done
+revisa "$r" "está todo lo que sí se podía leer"
+grep -q "No se pudo leer: .*b.txt" "$FH/Downloads"/*errores.log 2>/dev/null && r=si || r=no
+revisa "$r" "dice cuál faltó"
+echo "== Un archivo dañado no toca nada =="
+rm -rf "$FH/Downloads"/*
+R respaldar --solo sites,home >/dev/null 2>&1
+F=$(ls "$FH/Downloads"/[0-9]*/Sites-*.tar.gz); head -c $(($(stat -f %z "$F") / 2)) "$F" > "$T/corto"; cat "$T/corto" > "$F"
+mkdir -p "$T/d5/Sites"; echo mio > "$T/d5/Sites/mio"
+R restaurar "$FH/Downloads"/[0-9]* --destino "$T/d5" --si >/dev/null 2>&1 && r=no || r=si
+revisa "$r" "termina con error"
+[ "$(cat "$T/d5/Sites/mio" 2>/dev/null)" = mio ] && [ -f "$T/d5/.zshrc" ] && r=si || r=no
+revisa "$r" "lo que había sigue igual y las demás secciones se restauran"
+echo "== Carpetas que macOS no deja mover =="
+rm -rf "$FH/Downloads"/*
+mkdir -p "$FH/Documents"; echo nuevo > "$FH/Documents/doc"
+R respaldar --solo documents,sites >/dev/null 2>&1
+mkdir -p "$T/d6/Documents"; echo viejo > "$T/d6/Documents/doc"; chmod +a "everyone deny delete" "$T/d6/Documents"
+R restaurar "$FH/Downloads"/[0-9]* --destino "$T/d6" --si >/dev/null 2>&1 && r=si || r=no
+revisa "$r" "termina bien"
+[ "$(cat "$T/d6/Documents/doc")" = nuevo ] && [ "$(cat "$T"/d6/Documents.antes-*/doc)" = viejo ] && [ -f "$T/d6/Sites/zz/z" ] && r=si || r=no
+revisa "$r" "guarda lo anterior y sigue con lo demás"
+chmod -N "$T/d6/Documents"
+echo "== Carpetas propias de la app, desde el menú =="
+D=$(ls -d "$FH/Downloads"/[0-9]*); FE=$(basename "$D"); N="Carpeta-Mi trabajo›Películas-$FE"
+mkdir -p "$T/p/$N/Mi trabajo/Películas"; echo peli > "$T/p/$N/Mi trabajo/Películas/ñ.txt"
+tar -czf "$D/$N.tar.gz" -C "$T/p" "$N"
+# Restaurar · Descargas · el primero · lo marcado · reemplazar · carpeta de prueba · simular · de verdad
+printf '%s\n' 2 1 1 "" 1 2 "$T/d7" s s | R menu > "$T/menu.txt" 2>&1 && r=si || r=no
+revisa "$r" "el menú termina bien"
+[ "$(cat "$T/d7/Mi trabajo/Películas/ñ.txt" 2>/dev/null)" = peli ] && [ -f "$T/d7/Documents/doc" ] && r=si || r=no
+revisa "$r" "restaura la carpeta propia y las secciones"
+grep -q "Películas.*se crearía" "$T/menu.txt" && r=si || r=no
+revisa "$r" "la simulación la anuncia"
+# Solo la carpeta propia: es la 11
+printf '%s\n' 2 1 1 11 1 2 "$T/d8" n s | R menu >/dev/null 2>&1 || true
+[ -f "$T/d8/Mi trabajo/Películas/ñ.txt" ] && [ ! -e "$T/d8/Documents" ] && r=si || r=no
+revisa "$r" "se puede elegir sola"
 exit "$FALLAS"

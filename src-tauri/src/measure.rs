@@ -14,7 +14,7 @@ pub struct Size {
     pub weight: u64,
     /// macOS did not let the app open something that the section needs.
     pub denied: bool,
-    /// tar only gives the name of a file that it cannot read, and says nothing of a folder.
+    /// These stay out, and the report says which: tar would leave everything that comes after them.
     pub unreadable: Vec<PathBuf>,
     pub sockets: usize,
     /// What the user chose to leave out because it can be built again.
@@ -29,7 +29,13 @@ pub fn measure(home: &Path, section: &Section, skips: bool, stop: &AtomicBool) -
     for (from, _) in section.items {
         let root = home.join(from);
         // The item itself can be a symlink, and then what it points to is backed up.
-        let Ok(about) = root.metadata() else { continue };
+        let Ok(about) = root.metadata() else {
+            // It points to something that is not there now, such as another disk.
+            if root.symlink_metadata().is_ok() {
+                size.unreadable.push(root);
+            }
+            continue;
+        };
         if !about.is_dir() {
             size.add(about.len());
             size.denied |= is_denied(std::fs::File::open(&root));
@@ -63,7 +69,9 @@ pub fn measure(home: &Path, section: &Section, skips: bool, stop: &AtomicBool) -
                     size.sockets += 1;
                 } else {
                     size.add(about.len());
-                    size.check(path);
+                    if about.is_file() {
+                        size.check(path);
+                    }
                 }
             }
         }
@@ -77,7 +85,8 @@ fn is_denied<T>(opened: std::io::Result<T>) -> bool {
 
 impl Size {
     fn check(&mut self, file: PathBuf) {
-        if rustix::fs::access(&file, rustix::fs::Access::READ_OK).is_err() {
+        // Only opening it tells: macOS also protects files whose permissions look fine.
+        if std::fs::File::open(&file).is_err_and(|error| error.kind() != ErrorKind::NotFound) {
             self.unreadable.push(file);
         }
     }

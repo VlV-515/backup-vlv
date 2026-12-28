@@ -8,6 +8,7 @@ use objc2_foundation::{NSFileManager, NSString, NSURL};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound, UNUserNotificationCenter,
 };
+use security_framework::passwords;
 use serde::Deserialize;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -42,11 +43,38 @@ pub fn quit(program: Program) {
     }
 }
 
+/// The two ways of writing the same accents: with the letter, and apart from it.
+pub fn spellings(text: &str) -> [String; 2] {
+    let text = NSString::from_str(text);
+    [text.precomposedStringWithCanonicalMapping().to_string(), text.decomposedStringWithCanonicalMapping().to_string()]
+}
+
 /// Some disks have no Trash, such as most of those in a network. Nothing is deleted then.
 pub fn trash(path: &Path) -> Result<()> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let moved = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None);
     moved.map_err(|error| AppError::new("no_trash", error.localizedDescription().to_string()))
+}
+
+/// The only thing that the app keeps in the Keychain. The test uses another name.
+const SERVICE: &str = if cfg!(test) { "dev.vlv.backupvlv.test" } else { "dev.vlv.backupvlv" };
+const ACCOUNT: &str = "backups";
+const NOT_FOUND: i32 = -25300;
+
+fn keychain(error: security_framework::base::Error) -> AppError {
+    AppError::new("keychain", error.to_string())
+}
+
+pub fn read_passwords() -> Result<Option<String>> {
+    match passwords::get_generic_password(SERVICE, ACCOUNT) {
+        Ok(text) => String::from_utf8(text).map(Some).map_err(|e| AppError::new("keychain", e.to_string())),
+        Err(error) if error.code() == NOT_FOUND => Ok(None),
+        Err(error) => Err(keychain(error)),
+    }
+}
+
+pub fn keep_passwords(text: &str) -> Result<()> {
+    passwords::set_generic_password(SERVICE, ACCOUNT, text.as_bytes()).map_err(keychain)
 }
 
 /// macOS asks only the first time. Only for a packaged app: without a bundle, macOS closes the program.
@@ -84,5 +112,27 @@ impl Drop for Awake {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn forget() {
+        let _ = passwords::delete_generic_password(SERVICE, ACCOUNT);
+        assert_eq!(read_passwords().unwrap(), None);
+    }
+
+    /// It uses the real Keychain, so only by hand: `cargo test keychain -- --ignored`.
+    #[test]
+    #[ignore]
+    fn the_keychain_keeps_and_forgets() {
+        forget();
+        for text in ["olas y ñandúes", "another one"] {
+            keep_passwords(text).unwrap();
+            assert_eq!(read_passwords().unwrap().as_deref(), Some(text));
+        }
+        forget();
     }
 }

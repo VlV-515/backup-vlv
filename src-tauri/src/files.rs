@@ -1,5 +1,6 @@
 //! The files of one section of a backup, to choose only some.
 
+use crate::library::rest_of;
 use crate::sections::Id;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -32,10 +33,6 @@ pub struct Page {
     pub entries: Vec<Entry>,
     /// How many more there are.
     pub more: usize,
-}
-
-fn is_inside(path: &str, folder: &str) -> bool {
-    path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// tar writes `\\` and `\303` for what it does not want to print.
@@ -86,7 +83,7 @@ impl Listing {
     pub fn add(&mut self, line: &str) {
         let line = plain(line);
         let Some((_, path)) = line.trim_start_matches("./").split_once('/') else { return };
-        if self.roots.iter().any(|root| is_inside(path.trim_end_matches('/'), root)) {
+        if self.roots.iter().any(|root| rest_of(root, path.trim_end_matches('/')).is_some()) {
             self.paths.push(path.to_owned());
         }
     }
@@ -108,7 +105,7 @@ impl Listing {
                 (0..self.paths.len()).filter(|index| direct(&self.paths[*index])).collect()
             }
             None => {
-                let is_root = |path: &String| self.roots.iter().any(|root| root == path.trim_end_matches('/'));
+                let is_root = |path: &String| self.roots.iter().any(|root| rest_of(root, path.trim_end_matches('/')) == Some(""));
                 let roots: Vec<_> = (0..self.paths.len()).filter(|index| is_root(&self.paths[*index])).collect();
                 // The only folder of a section is the section itself.
                 if let [only] = roots[..]

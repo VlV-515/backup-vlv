@@ -3,6 +3,7 @@
 mod archive;
 mod backup;
 mod commands;
+mod crypto;
 mod destination;
 mod engine;
 mod error;
@@ -21,7 +22,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-use backup::{Open, Tools};
+use backup::{Open, Secrets, Tools};
 use engine::Engine;
 use place::Place;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,18 @@ fn fictional_trash(place: &Place, path: &Path) -> error::Result<()> {
     Ok(std::fs::rename(path, trash.join(path.file_name().unwrap_or_default()))?)
 }
 
+/// The Keychain of a fictional home. Never the real one.
+const DEMO_KEYCHAIN: &str = ".demo-keychain";
+const FICTIONAL_SECRETS: Secrets = Secrets {
+    read: |place| match std::fs::read_to_string(place.home.join(DEMO_KEYCHAIN)) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    },
+    keep: |place, text| Ok(std::fs::write(place.home.join(DEMO_KEYCHAIN), text)?),
+};
+const KEYCHAIN: Secrets = Secrets { read: |_| macos::read_passwords(), keep: |_, text| macos::keep_passwords(text) };
+
 fn tools(place: &Place) -> Tools {
     if place.fictional {
         // Never what this Mac really has.
@@ -55,10 +68,22 @@ fn tools(place: &Place) -> Tools {
             let has = |file| place.home.join(file).exists();
             Open { brave: has(DEMO_BRAVE), claude: has(DEMO_CLAUDE), claude_code: false }
         };
-        return Tools { open, brew: brew.is_file().then_some(brew), trash: fictional_trash, app: own_app() };
+        return Tools {
+            open,
+            brew: brew.is_file().then_some(brew),
+            secrets: FICTIONAL_SECRETS,
+            trash: fictional_trash,
+            app: own_app(),
+        };
     }
     let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].map(Path::new).into_iter().find(|path| path.is_file());
-    Tools { open: |_| macos::open(), brew: brew.map(Path::to_path_buf), trash: |_, path| macos::trash(path), app: own_app() }
+    Tools {
+        open: |_| macos::open(),
+        brew: brew.map(Path::to_path_buf),
+        secrets: KEYCHAIN,
+        trash: |_, path| macos::trash(path),
+        app: own_app(),
+    }
 }
 
 fn show(app: &AppHandle) {
@@ -78,6 +103,10 @@ fn on_window(window: &Window, event: &WindowEvent) {
 }
 
 pub fn run() {
+    let mut words = std::env::args_os().skip(1);
+    if words.next().is_some_and(|word| word == "--decrypt") {
+        std::process::exit(words.next().map_or(2, |path| crypto::decrypt_to_output(Path::new(&path))));
+    }
     let place = match Place::current() {
         Ok(place) => place,
         Err(error) => {
@@ -134,6 +163,9 @@ pub fn run() {
             commands::clean_backups,
             commands::add_folder,
             commands::remove_folder,
+            commands::set_password,
+            commands::remove_password,
+            commands::unlock,
             commands::ask_to_notify,
             commands::notify,
             commands::open_backup,
