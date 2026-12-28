@@ -1,0 +1,25 @@
+# Safety of the backups
+
+A backup that looks good and is not is the worst bug this app can have.
+
+- Nothing counts as saved before `archive::verify` read it back from the disk, with its
+  checksum and its full length. Never show "verified" for anything else.
+- Nothing is ever replaced. A backup goes in the folder of the day, or in `27DIC2026-2` if one of
+  its sections is already there. Archives are created with `create_new` as `*.parcial` and renamed.
+- A partial file is deleted however the backup ends: error, cancel or quit. Finished archives stay.
+- The app never writes in what it backs up, and deletes nothing except its own partial files.
+- What could not be read is always reported, with its path. A backup with something missing never
+  says "complete" without notes, and does not count as the last backup if a section failed.
+- The destination has to exist and be on the same disk as when it was chosen: a NAS that is
+  off must not fill this Mac. It cannot be inside a section.
+- The interface sends ids of sections. No command receives a path.
+- Keep the names in `sections.rs` and the format of the archives: `rescue/respaldo-mac.sh` restores
+  them, and a test proves it. That script goes inside every backup.
+- Archives have keys and sessions without encryption. They are created with mode 600. Never print
+  what is inside `ssh`, `gpg`, `claude`, `home` or `brave`.
+- Brave is skipped while it is open. Its databases would be copied half written.
+- If the settings cannot be read, stop and say so.
+- No telemetry and no network use. The app only opens the address of the NAS when the user presses
+  Connect. Homebrew runs with its updates and analytics turned off.
+- Never test over real folders or a real NAS. Tests use temporary homes; the app uses
+  `BACKUP_HOME`, and development builds do not start without it.

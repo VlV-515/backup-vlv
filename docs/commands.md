@@ -1,0 +1,58 @@
+# Commands
+
+Run them from the repository root.
+
+## Set up
+
+Requires the Xcode Command Line Tools, Node.js 22 or later and Rust stable.
+
+```sh
+npm install
+```
+
+If `cargo` is not found right after installing Rust, open a new terminal or run
+`source "$HOME/.cargo/env"`.
+
+## Run
+
+| Command | What it does |
+| --- | --- |
+| `npm run app` | Opens the real app over a temporary, fictional home and NAS. Rebuilds on save. |
+| `npm run dev` | Serves only the interface at `http://127.0.0.1:1460`, with fictional data. |
+| `./scripts/demo-home.sh FOLDER [SCALE]` | Creates a fictional home. Scale 20 takes about 1.2 GB. |
+
+To open the packaged app over a fictional home:
+
+```sh
+BACKUP_HOME=/path/to/fictional/home "dist/Backup vlv.app/Contents/MacOS/backup-vlv"
+```
+
+In a fictional home, Brave is open while `SingletonLock` exists in its folder.
+
+The browser version accepts `?lang=es`, `?theme=light`, `?first` (no destination yet), `?off` (the NAS is
+not connected), `?tight` (little space), `?brave` (Brave is open), `?denied` (without permission),
+`?access` (first screen), `?notes` (something could not be read), `?failure` (the NAS leaves in the middle),
+`?broken` (damaged settings) and `?time=2000` (duration of a backup, in milliseconds).
+
+## Check
+
+| Command | What it does |
+| --- | --- |
+| `npm run check` | Types and Svelte warnings |
+| `npm test` | How a backup ends, sizes and dates, and matching English and Spanish texts |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Whole backups over fictional homes: restored with the script, damaged archives, a full disk, a disk that leaves, cancelling, files that cannot be read |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints |
+| `./rescue/probar-ida-y-vuelta.sh` | The script alone: back up, restore and compare |
+
+## Package
+
+`./scripts/package-app.sh` leaves a signed app in `dist/Backup vlv.app`. The version comes
+from `package.json`. Set `CODESIGN_IDENTITY` to sign with a Developer ID.
+
+Without a certificate, macOS sees each build as another app and forgets its permissions. Run
+`./scripts/local-certificate.sh` once to create one in the login keychain, only for this Mac;
+`package-app.sh` uses it from then on. To remove it, delete `Backup vlv local` in Keychain Access.
+
+## Icon
+
+Edit `src-tauri/icons/icon.svg`, then run `./scripts/generate-icons.sh`.
