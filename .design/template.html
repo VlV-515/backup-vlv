@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Backup vlv: elige diseño e icono</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e14;--panel:#0f131a;--block:#171d29;--raised:#1c2230;--pressed:#343d50;--line:#252c38;--ink:#d2d0c9;--strong:#ece9e1;--muted:#8d95a1;--accent:#e6b450;--accent-ink:#e6b450;--on-accent:#1a1200;--good:#7fd962;--danger:#f26d78;--edge:#6b7484}
+:root[data-theme=light]{color-scheme:light;--bg:#fcfcfc;--panel:#f3f4f5;--block:#eceff2;--raised:#e2e6e9;--pressed:#fff;--line:#d5d9dd;--ink:#343a40;--strong:#22262a;--muted:#5f676f;--accent:#f2ae49;--accent-ink:#8a5a00;--on-accent:#2b1b00;--good:#3b7518;--danger:#bd3247;--edge:#7d868e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+h1,h2,h3,p{margin:0}h1,h2,h3{color:var(--strong);letter-spacing:-.02em}
+button{font:inherit;color:inherit;border:0;background:none;border-radius:8px;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.muted{color:var(--muted)}.small{font-size:13px}.num{font-variant-numeric:tabular-nums}.grow{flex:1}.row{display:flex;align-items:center;gap:12px}
+.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* page */
+.wrap{max-width:1160px;margin:auto;padding:36px 24px 80px}
+.wrap>h1{font-size:30px}.wrap>h2{font-size:23px;margin:52px 0 6px}
+.bar{position:sticky;top:0;z-index:9;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 24px;display:flex;gap:18px;justify-content:center;flex-wrap:wrap}
+.seg{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{height:30px;padding:0 13px;color:var(--muted);font-weight:600;font-size:13px}
+.seg button[aria-pressed=true]{background:var(--raised);color:var(--strong)}:root[data-theme=light] .seg button[aria-pressed=true]{background:#fff}
+.about{display:grid;grid-template-columns:1fr auto;gap:4px 24px;align-items:end;margin:34px 0 14px}
+.about p{grid-column:1/-1}.about h3{font-size:19px}.tag{color:var(--accent-ink);font-weight:650;font-size:13px}
+.marks{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:20px}
+.mark{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;text-align:center}
+.mark>svg{width:min(190px,100%);height:auto}.mark h3{margin-top:8px;font-size:17px}.sizes{display:flex;gap:14px;justify-content:center;align-items:center;margin-top:14px}
+.dock{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:12px;margin-top:14px}
+.dock img,.dock svg{width:66px;height:66px}
+@media(max-width:700px){.marks{grid-template-columns:1fr}.about{grid-template-columns:1fr}}
+/* window */
+.frame{overflow:hidden}
+.win{width:1080px;height:690px;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;position:relative}
+.lights{position:absolute;left:18px;top:18px;display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i+i{background:#febc2e}.lights i+i+i{background:#28c840}
+.primary,.plain{height:40px;padding:0 20px;border-radius:9px;font-size:15px;font-weight:650;white-space:nowrap;flex:none}
+.primary{background:var(--accent);color:var(--on-accent)}.plain{background:var(--raised);color:var(--ink)}
+.primary:hover,.plain:hover{filter:brightness(1.07)}
+.meter{height:8px;border-radius:9px;background:var(--raised);overflow:hidden}.meter>i{display:block;height:100%;background:var(--accent);border-radius:9px}
+.box{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--edge);display:grid;place-items:center;flex:none}.box .i{width:14px;height:14px;stroke-width:3;display:none}
+.on>.box,.on .box{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.on .box .i{display:block}
+.ok{color:var(--good)}.gold{color:var(--accent-ink)}
+.big{font-size:32px;line-height:1.2;font-weight:700}
+/* A */
+.side{width:206px;background:var(--panel);border-right:1px solid var(--line);padding:56px 12px 14px;display:flex;flex-direction:column;gap:4px;flex:none}
+.side button{display:flex;gap:11px;align-items:center;height:38px;padding:0 11px;font-weight:550}.side button.now{background:var(--raised);color:var(--strong)}.side .now .i{color:var(--accent-ink)}
+.a{flex:1;padding:30px 30px 24px;display:flex;flex-direction:column;gap:16px}
+.dest{display:flex;align-items:center;gap:14px;padding:13px 16px;background:var(--block);border-radius:12px;text-align:left;width:100%}.dest:hover{background:var(--raised)}
+.rows{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.r{display:flex;align-items:center;gap:13px;width:100%;height:46px;padding:0 16px;border-radius:0;text-align:left}.r+.r{border-top:1px solid var(--line)}button.r:hover{background:var(--block)}
+.r .size{width:86px;text-align:right}.r .state{width:172px;text-align:right}
+/* B */
+.b{flex:1;display:flex;flex-direction:column;padding:14px 26px 24px}
+.b header{display:flex;justify-content:center;align-items:center;height:36px;margin-bottom:18px;position:relative}.b header>button{position:absolute;right:0}
+.flow{flex:1;display:grid;grid-template-columns:1fr 236px 1fr;gap:0;min-height:0}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 10px 10px;display:flex;flex-direction:column}
+.col>.head{padding:0 10px 14px}.badge{width:46px;height:46px;border-radius:13px;background:var(--raised);display:grid;place-items:center;flex:none}.badge .i{width:24px;height:24px}
+.c{display:flex;align-items:center;gap:11px;height:44px;padding:0 10px;width:100%;text-align:left}button.c:hover{background:var(--block)}
+.mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;position:relative}
+.mid::before{content:'';position:absolute;left:0;right:0;top:calc(50% - 62px);border-top:2px dashed var(--line)}
+.ring{width:176px;height:176px;border-radius:50%;display:grid;place-items:center;position:relative;background:conic-gradient(var(--accent) calc(var(--p)*1%),var(--raised) 0)}
+.ring::before{content:'';position:absolute;inset:10px;border-radius:50%;background:var(--bg)}.ring>div{position:relative}
+.empty{margin:auto;color:var(--muted);text-align:center;max-width:230px}
+/* C */
+.d{flex:1;display:flex;flex-direction:column;padding:48px 24px 0}
+.tiles{flex:1;display:grid;grid-template-columns:repeat(12,1fr);grid-template-rows:repeat(6,1fr);gap:10px;margin:18px 0;min-height:0}
+.t{position:relative;overflow:hidden;background:var(--panel);border:1.5px solid var(--line);border-radius:14px;padding:13px 14px;text-align:left;display:flex;flex-direction:column;justify-content:space-between}
+.t.on{background:var(--block);border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}.t:hover{background:var(--raised)}
+.t>*{position:relative}.t .fill{position:absolute;inset:auto 0 0;background:color-mix(in srgb,var(--accent) 24%,transparent);height:calc(var(--p)*1%)}
+.t.fin{border-color:color-mix(in srgb,var(--good) 55%,var(--line))}.t.fin .fill{background:color-mix(in srgb,var(--good) 13%,transparent)}
+.foot{margin:0 -24px;padding:14px 24px;background:var(--panel);border-top:1px solid var(--line);display:flex;align-items:center;gap:20px}
+.foot .dest{width:370px;padding:9px 13px}
+</style>
+<body>
+<div class="bar">
+  <div class="seg" data-k="state"><button data-v="ready">Listo para empezar</button><button data-v="run">Respaldando</button><button data-v="done">Terminado</button></div>
+  <div class="seg" data-k="theme"><button data-v="dark">Oscuro</button><button data-v="light">Claro</button></div>
+</div>
+<div class="wrap">
+  <h1>Backup vlv</h1>
+  <p class="muted">Elige un diseño (A, B o C) y un icono (1, 2 o 3). Se pueden combinar partes. Los datos son ficticios.</p>
+  <h2>Diseños</h2>
+  <p class="muted">Usa la barra de arriba para ver los tres momentos y los dos temas. En «Listo para empezar» puedes marcar secciones.</p>
+  <div class="about"><h3>A. Lista</h3><span class="tag">Recomendado</span><p class="muted">La misma forma que Clean vlv: menú a la izquierda y todo en renglones. La más fácil de leer y de hacer crecer.</p></div>
+  <div class="frame" id="A"></div>
+  <div class="about"><h3>B. De aquí para allá</h3><p class="muted">Tu Mac a la izquierda, tu NAS a la derecha. Ves cada archivo llegar. La más clara para respaldar, con menos lugar para funciones nuevas.</p></div>
+  <div class="frame" id="B"></div>
+  <div class="about"><h3>C. Mosaico</h3><p class="muted">Lo que más pesa se ve más grande y cada bloque se llena mientras se respalda. La más visual, pero difícil de leer con muchas carpetas.</p></div>
+  <div class="frame" id="C"></div>
+  <h2>Iconos</h2>
+  <p class="muted">Un objeto dorado y tres piezas de color, como el resto de la familia.</p>
+  <div class="marks" id="marks"></div>
+  <p class="muted" style="margin-top:26px">Los tres junto a las demás apps:</p>
+  <div class="dock" id="dock"></div>
+</div>
+<script>
+/*DATA*/
+const S=[['Sites','code',17.2,11.9,'1/1/6/7'],['Fotos','photo',4.1,3.9,'1/7/5/10'],['Documentos','doc',3.8,2.6,'1/10/5/13'],['Claude','bot',3.4,1.3,'5/7/7/10'],['Brave','web',1.1,.6,'5/10/6/13'],['Escritorio','desk',.9,.5,'6/10/7/13'],['Música','music',.7,.7,'6/1/7/3'],['Configuración','conf',.04,.01,'6/3/7/5'],['Llaves SSH','key',.00001,.00001,'6/5/7/7']]
+ .map(([n,i,s,z,g])=>({n,i,s,z,g,on:true}))
+const st={state:'ready',theme:'dark'}
+const ic=(k,c='')=>`<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`
+const gb=x=>x>=.1?x.toFixed(1)+' GB':x>=.001?Math.round(x*1000)+' MB':'12 KB'
+const box=`<span class="box">${ic('check')}</span>`
+const lights='<div class="lights"><i></i><i></i><i></i></div>'
+// while running: small ones are done, Sites is at 62 %, the rest waits
+const phase=s=>st.state=='done'?2:st.state=='run'?(['Llaves SSH','Configuración','Escritorio','Brave'].includes(s.n)?2:s.n=='Sites'?1:0):0
+const pct=s=>[0,62,100][phase(s)]
+const file=s=>s.n.replace('Llaves ','').replace('ó','o').replace('ú','u')+'-27DIC2026.tar.gz'
+function render(){
+ document.documentElement.dataset.theme=st.theme
+ document.querySelectorAll('.seg[data-k]').forEach(g=>g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[g.dataset.k]==b.dataset.v)))
+ const ready=st.state=='ready',run=st.state=='run',done=st.state=='done'
+ const sel=S.filter(s=>s.on||!ready),tot=sel.reduce((a,s)=>a+s.s,0),zip=S.reduce((a,s)=>a+s.z,0)
+ const moved=S.reduce((a,s)=>a+s.s*pct(s)/100,0),p=done?100:run?Math.round(moved/tot*100):0
+ const time='<span class="num">Lleva 6:12 · faltan 9:40 · 34 MB/s</span>',ended='<span class="num">Inició 17:42 · terminó 17:58 · 16 min</span>'
+ const title=ready?`${gb(tot)} por respaldar`:run?`Respaldando ${p} %`:'Respaldo completo'
+ const dest=`<button class="dest">${ic('nas','gold')}<span class="grow"><b>nas-casa / respaldos</b><br><span class="muted small">1.8 TB libres · conectado</span></span>${ready?'<span class="muted small">Cambiar</span>'+ic('right','muted'):''}</button>`
+ const go=ready?`<button class="primary" ${sel.length?'':'disabled style="opacity:.45"'}>Respaldar</button>`:run?'<button class="plain">Cancelar</button>':'<button class="primary">Abrir carpeta</button>'
+ const state=s=>[ready?'':'<span class="muted">En espera</span>',`<span class="gold num">62 % · comprimiendo</span>`,`<span class="ok">Verificado · ${gb(s.z)}</span>`][phase(s)]
+ const lead=s=>ready?box:phase(s)==2?ic('check','ok'):phase(s)==1?ic('back','gold'):ic(s.i,'muted')
+ const tag=ready?'button':'div'
+ const nav=[['back','Respaldar'],['restore','Restaurar'],['list','Mis respaldos']]
+ A.innerHTML=`<div class="win">${lights}<nav class="side">${nav.map(([i,n],k)=>`<button class="${k?'':'now'}">${ic(i)}${n}</button>`).join('')}<span class="grow"></span><button>${ic('gear')}Ajustes</button></nav>
+ <main class="a"><div class="row"><div class="grow"><h1 class="big">${title}</h1><p class="muted">${ready?`${sel.length} secciones · último respaldo hace 12 días`:run?time:ended}</p></div>${ready?`<button class="plain" data-all>${sel.length==S.length?'Desmarcar todo':'Marcar todo'}</button>`:''}${go}</div>
+ ${ready?dest:run?`<div class="meter"><i style="width:${p}%"></i></div>`:`<div class="dest">${ic('shield','ok')}<span class="grow"><b>9 archivos verificados en nas-casa</b><br><span class="muted small">${gb(tot)} quedaron en ${gb(zip)}</span></span></div>`}
+ <div class="rows">${S.map((s,k)=>`<${tag} class="r ${s.on?'on':''}" data-s="${k}">${lead(s)}${ready?ic(s.i,'muted'):''}<b class="grow cut">${s.n}</b><span class="state small">${state(s)}</span><span class="size num muted">${gb(s.s)}</span></${tag}>`).join('')}</div></main></div>`
+ const there=S.filter(s=>phase(s))
+ B.innerHTML=`<div class="win">${lights}<main class="b"><header><div class="seg"><button aria-pressed="true">Respaldar</button><button>Restaurar</button><button>Mis respaldos</button></div><button aria-label="Ajustes" title="Ajustes" style="padding:8px">${ic('gear','muted')}</button></header>
+ <div class="flow"><section class="col"><div class="head row"><span class="badge">${ic('mac')}</span><div class="grow"><h3>Este Mac</h3><p class="muted small">${gb(tot)} en ${sel.length} secciones</p></div>${ready?`<button class="plain small" style="height:32px;padding:0 12px;font-size:13px" data-all>${sel.length==S.length?'Ninguna':'Todas'}</button>`:''}</div>
+ ${S.map((s,k)=>`<${tag} class="c ${s.on?'on':''}" data-s="${k}">${ready?box:phase(s)==2?ic('check','ok'):ic(s.i,phase(s)?'gold':'muted')}<b class="grow cut">${s.n}</b><span class="num muted">${gb(s.s)}</span></${tag}>`).join('')}</section>
+ <div class="mid"><div class="ring" style="--p:${p}"><div>${ready?ic('arrow','gold').replace('class="i','style="width:54px;height:54px" class="i'):`<div class="big num">${p} %</div><span class="muted small">${done?'16 min':'faltan 9:40'}</span>`}</div></div>${go}<span class="muted small" style="height:40px;padding:0 12px">${ready?'Último: hace 12 días':run?'34 MB/s':'Todo verificado'}</span></div>
+ <section class="col"><div class="head row"><span class="badge gold">${ic('nas')}</span><div class="grow"><h3>nas-casa</h3><p class="muted small">respaldos · 1.8 TB libres</p></div>${ready?'<button class="plain" style="height:32px;padding:0 12px;font-size:13px">Cambiar</button>':''}</div>
+ ${ready?`<div class="empty">${ic('folder')}<p>Aquí aparecerá la carpeta<br><b>27DIC2026</b></p></div>`:there.map(s=>`<div class="c">${phase(s)==2?ic('check','ok'):ic('back','gold')}<span class="grow cut">${phase(s)==2?file(s):`<b>${s.n}</b><span class="meter" style="display:block;height:5px;margin-top:4px"><i style="width:62%"></i></span>`}</span><span class="num muted">${phase(s)==2?gb(s.z):'62 %'}</span></div>`).join('')}</section></div></main></div>`
+ C.innerHTML=`<div class="win">${lights}<main class="d"><div class="row"><div class="grow"><h1 class="big">${title}</h1><p class="muted">${ready?`${sel.length} secciones · último respaldo hace 12 días`:run?time:ended}</p></div><div class="seg"><button aria-pressed="true">Respaldar</button><button>Restaurar</button><button>Mis respaldos</button></div></div>
+ <div class="tiles">${S.map((s,k)=>`<${tag} class="t ${s.on||!ready?'on':''} ${phase(s)==2?'fin':''}" data-s="${k}" style="grid-area:${s.g};--p:${pct(s)}"><span class="fill"></span><span class="row">${ready?'':ic(phase(s)==2?'check':s.i,phase(s)==2?'ok':phase(s)?'gold':'muted')}<b class="grow cut">${s.n}</b>${ready?box:''}</span><span class="row"><span class="num ${k<3?'big':'muted'}" style="${k<3?'font-size:'+(k?22:34)+'px':''}">${phase(s)==1?'62 %':gb(s.s)}</span></span></${tag}>`).join('')}</div>
+ <div class="foot">${dest}<span class="grow">${run?`<div class="meter"><i style="width:${p}%"></i></div>`:done?`<span class="ok">Todo verificado</span> <span class="muted">· ${gb(tot)} quedaron en ${gb(zip)}</span>`:''}</span>${go}</div></main></div>`
+ fit()
+}
+function fit(){for(const f of [A,B,C]){const w=f.firstElementChild;w.style.zoom=1;w.style.zoom=Math.min(1,f.clientWidth/1080)}}
+const uniq=(m,k)=>m.replace(/(id="|url\(#)/g,`$1u${k}`)
+marks.innerHTML=[['1. Caja','Tus cosas entran y quedan guardadas. La idea más directa.'],['2. NAS','El aparato donde guardas todo, con tres discos. La más fácil de reconocer en chico.'],['3. Caja fuerte','Guardar y proteger. Va bien con el cifrado que llegará después.']].map(([t,d],k)=>`<div class="mark">${uniq(MARKS[k],'m'+k)}<h3>${t}</h3><p class="muted">${d}</p><div class="sizes">${[64,32,20].map(z=>uniq(MARKS[k],'s'+k+z).replace('<svg ',`<svg style="width:${z}px;height:${z}px" `)).join('')}</div></div>`).join('')
+const line=FAMILY.map(f=>`<img alt="" src="${f}">`);[1,5,9].forEach((at,k)=>line.splice(at,0,uniq(MARKS[k],'d'+k)));dock.innerHTML=line.join('')
+document.addEventListener('click',e=>{const g=e.target.closest('.seg[data-k] button');if(g){st[g.parentElement.dataset.k]=g.dataset.v;return render()}
+ if(st.state!='ready')return
+ if(e.target.closest('[data-all]')){const all=S.every(s=>s.on);S.forEach(s=>s.on=!all);return render()}
+ const r=e.target.closest('[data-s]');if(r){S[r.dataset.s].on=!S[r.dataset.s].on;render()}})
+addEventListener('resize',fit);render()
+</script>
+</body>
+</html>
