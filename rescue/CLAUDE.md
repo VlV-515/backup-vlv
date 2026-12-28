@@ -1,6 +1,6 @@
 # Herramienta de rescate
 
-Notas para trabajar en `respaldo-mac.sh`. La app copia este script dentro de cada respaldo y sus archivos usan el mismo formato: si cambias nombres, rutas o la forma de restaurar, cambia también `src-tauri/src/sections.rs` y corre las pruebas de Rust, que restauran con este script.
+Notas para trabajar en `respaldo-mac.sh`. La app restaura sus respaldos y desde la 0.2.0 ya no lo copia dentro de los suyos, pero los archivos usan el mismo formato: si cambias nombres, rutas o la forma de restaurar, cambia también `src-tauri/src/sections.rs` y corre las pruebas de Rust, que restauran con este script.
 
 ## Qué es esto
 

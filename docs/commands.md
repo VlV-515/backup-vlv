@@ -27,10 +27,11 @@ To open the packaged app over a fictional home:
 BACKUP_HOME=/path/to/fictional/home "dist/Backup vlv.app/Contents/MacOS/backup-vlv"
 ```
 
-In a fictional home, Brave is open while `SingletonLock` exists in its folder.
+In a fictional home, Brave is open while `SingletonLock` exists in its folder, and Claude while
+`.demo-claude` exists.
 
 The browser version accepts `?lang=es`, `?theme=light`, `?first` (no destination yet), `?off` (the NAS is
-not connected), `?tight` (little space), `?brave` (Brave is open), `?denied` (without permission),
+not connected), `?tight` (little space), `?brave` (Brave is open), `?claude` (Claude is open), `?single` (a backup in one file), `?empty` (no backups), `?denied` (without permission),
 `?access` (first screen), `?notes` (something could not be read), `?failure` (the NAS leaves in the middle),
 `?broken` (damaged settings) and `?time=2000` (duration of a backup, in milliseconds).
 
@@ -40,7 +41,7 @@ not connected), `?tight` (little space), `?brave` (Brave is open), `?denied` (wi
 | --- | --- |
 | `npm run check` | Types and Svelte warnings |
 | `npm test` | How a backup ends, sizes and dates, and matching English and Spanish texts |
-| `cargo test --manifest-path src-tauri/Cargo.toml` | Whole backups over fictional homes: restored with the script, damaged archives, a full disk, a disk that leaves, cancelling, files that cannot be read |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Whole backups and restorations over fictional homes: with the app and with the script, replace and merge, another folder, damaged archives, a full disk, a disk that leaves, cancelling, files that cannot be read |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints |
 | `./rescue/probar-ida-y-vuelta.sh` | The script alone: back up, restore and compare |
 

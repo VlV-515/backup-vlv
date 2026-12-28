@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.0-E6B450" alt="Version 0.1.0">
+  <img src="https://img.shields.io/badge/version-0.2.0-E6B450" alt="Version 0.2.0">
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white" alt="macOS 13 or later">
   <img src="https://img.shields.io/badge/Rust-Tauri%202-DEA584?logo=rust&logoColor=white" alt="Built with Rust and Tauri 2">
   <img src="https://img.shields.io/badge/Telemetry-None-2D7FF9" alt="No telemetry">
@@ -39,7 +39,7 @@ Before a trip, before a big update, before giving your Mac away. Open Backup vlv
 - **It checks what it saved.** Every archive is read back from the disk before it counts.
 - **It tells the truth.** If a file could not be read, you see its path. A backup with something missing never says that it is complete.
 - **It never replaces a backup.** A second one on the same day gets its own folder.
-- **You are not locked in.** The backups are ordinary `.tar.gz` files, and each one carries a script that restores it without this app.
+- **You are not locked in.** The backups are ordinary `.tar.gz` files, and each one carries a copy of this app to restore it on another Mac.
 - **It leaves when you close it.** No icon in the menu bar and nothing running behind. For backups every hour you already have Time Machine.
 
 ![A backup running, with the progress of each section](docs/images/running.jpg)
@@ -58,16 +58,23 @@ A section appears only if your Mac has it. The app remembers which ones you chec
 
 ## Restore
 
-Restoring inside the app comes in the next version. Until then, every backup has `respaldo-mac.sh`, which speaks Spanish. This restores everything into another folder, without touching yours:
+Open **Restore**, choose what you want back and press the button. Before anything changes, the app shows what is already there.
 
-```sh
-cd /Volumes/nas/backups/27DIC2026
-./respaldo-mac.sh restaurar . --destino ~/Restored
-```
+- **Replace** sets aside what you have, with `.antes-` and the date in its name. **Merge** adds what is missing and updates what is older. Neither deletes anything.
+- **Only check** reads the backup whole and changes nothing.
+- **Another folder** leaves your home folder alone.
+- Each archive is unpacked and checked before it takes its place. If it is damaged, or you cancel, that section stays as it was. For a while it needs space for both copies.
+- SSH and GPG keys get back the permissions that they need.
 
-Without `--destino` it puts everything in its place, and keeps what was there under another name. With `--dry-run` it only tells what it would do.
+![Three sections of a backup chosen to be restored](docs/images/restore.jpg)
+
+**On a new Mac**, every backup has `Backup vlv.app.zip`, a copy of the app. Open it, open the app, and in **Restore** look in the folder of your backups.
+
+**My backups** shows all of them, also those of the script that came before this app.
 
 Brave encrypts passwords and cookies with a key of each Mac, so on another Mac they cannot be read.
+
+Without the app, the archives open with a double click. [`rescue/respaldo-mac.sh`](rescue/respaldo-mac.sh), in Spanish, also restores them from Terminal.
 
 ## Get Backup vlv
 
@@ -87,7 +94,7 @@ macOS protects Pictures, Music and other folders. The first time, the app explai
 
 - No account, no telemetry and no network use, except your own NAS.
 - **The archives are not encrypted yet.** They can have keys, sessions and history. Save them only where you trust.
-- The app never changes or deletes your files.
+- The app never deletes your files. It only changes them when you restore, and keeps what was there.
 
 ## Develop
 

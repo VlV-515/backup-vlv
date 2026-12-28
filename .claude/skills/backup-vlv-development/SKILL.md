@@ -13,9 +13,11 @@ description: Build, fix, test and package Backup vlv, the macOS backup app made 
 | Sizes and what cannot be read | `src-tauri/src/measure.rs` |
 | Packing, compressing and verifying one archive | `src-tauri/src/archive.rs` |
 | Order, progress, cancel and the report | `src-tauri/src/backup.rs` |
+| Restoring, and putting things in their place | `src-tauri/src/restore.rs`, `putting.rs` |
+| Finding backups | `src-tauri/src/library.rs` |
 | What can run, and settings in memory | `src-tauri/src/engine.rs` |
 | NAS, external disks and free space | `src-tauri/src/destination.rs` |
-| Brave and keeping the Mac awake | `src-tauri/src/macos.rs` |
+| Brave, Claude and keeping the Mac awake | `src-tauri/src/macos.rs` |
 | The menu and quitting | `menu.rs`, `lib.rs` |
 | An action or shared state | `src/lib/app.svelte.ts` |
 | How a backup ended | `src/lib/report.ts` |
@@ -28,7 +30,8 @@ description: Build, fix, test and package Backup vlv, the macOS backup app made 
 2. Add it to the script (`items_de`, `normaliza`, help), or the script cannot restore it.
 3. Give it an icon in `SectionIcon.svelte`, its two texts, and an example in `lib/demo.ts` and
    `scripts/demo-home.sh`.
-4. Add a file of it to `the_rescue_script_restores_what_the_app_saves` in `tests.rs`.
+4. Add a file of it to `the_rescue_script_restores_what_the_app_saves` and
+   `restores_everything_on_a_new_mac` in `tests.rs`.
 
 ## Verify
 

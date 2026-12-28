@@ -10,13 +10,17 @@ src-tauri/src/
   commands.rs        what the interface can ask for
   engine.rs          what can run; settings and sizes in memory
   backup.rs          one backup, section by section
+  restore.rs         one restoration, section by section
+  putting.rs         puts what was unpacked in its place, and keeps what was there
+  library.rs         finds backups and knows what each one has
+  progress.rs        states, progress and report of both
   archive.rs         one archive: pack, compress, verify
   sections.rs        what each section has
   measure.rs         sizes, and what cannot be read
   destination.rs     where backups go
   settings.rs        one JSON file
   place.rs           the home folder, real or fictional
-  macos.rs           Brave and sleep
+  macos.rs           Brave, Claude and sleep
 rescue/              the script that restores without the app
 ```
 
@@ -51,6 +55,30 @@ are ignored: they only make sense while their program is open.
 - `caffeinate` keeps the Mac awake, tied to the process of the app.
 - Cancelling kills `tar`, deletes the partial file and keeps the verified archives.
 
+- At the end, `Backup vlv.app.zip` goes in the folder: this app, made with `ditto` and tested with
+  `unzip`. A zip keeps the permissions and symlinks that a NAS can lose. If it fails, the report
+  says so and the backup is still good. In development there is no app to copy.
+
+## One restoration
+
+1. `tar -x` unpacks in `.backup-vlv-restore-…`, next to where things go. Rust feeds it and reads the
+   archive to its last byte, so the checksum is always compared.
+2. Only if everything was good, each item takes its place with a change of name. Nothing moves before.
+3. **Replace** renames what was there to `Sites.antes-20261227-101500`. macOS does not let anyone move
+   Desktop, Documents, Pictures or Music, so there the contents move instead.
+4. **Merge** adds what is missing. An older file is updated, and its previous version goes to the
+   `.antes-` folder. If one side is a folder and the other is not, it stays and the report says so.
+
+- Keys end with modes 700, 600 and 644, or SSH refuses them.
+- Brave and Claude have to be closed if they are restored in the home folder.
+- It stops before the disk is full, and refuses to replace a folder that has the backup inside.
+- `claude` goes last. A backup of the script with everything in one file has to be read first to know
+  what it has; its sections are unpacked together.
+- What a shutdown leaves half unpacked is deleted the next time the app opens.
+
+Backups are looked for in the destination, in Downloads (where the script leaves them) if there is Full
+Disk Access, and in the folders that the user chooses. The interface only gets an id of each one.
+
 ## The destination
 
 The settings keep the folder, its mount point and, for a NAS, its address. If the NAS is off,
@@ -78,7 +106,7 @@ section that cannot be read says so.
 | `flate2` with `zlib-rs` | Compress and verify, in Rust |
 | `rustix` | Free space, mount point, reading without the cache |
 | `tempfile` | The folder of symlinks |
-| `objc2-app-kit`, `objc2-foundation` | Whether Brave is open. Tauri already uses them |
+| `objc2-app-kit`, `objc2-foundation` | Whether Brave or Claude are open. Tauri already uses them |
 | `tauri-plugin-dialog`, `-opener`, `-single-instance` | Choose a folder, open the backup, only one app |
 
 There is no `unsafe` code.
