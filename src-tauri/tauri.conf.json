@@ -37,7 +37,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCRkZDREVEMjI2NjUzMkMKUldRc1UyWWk3YzMvaS9YRDhhSWVqQ2VEVlI3MDNGeFQ1bm5OUzljVFpxSFlLVlBYZGJKNytUdzcK",
       "endpoints": ["https://github.com/VlV-515/backup-vlv/releases/latest/download/latest.json"],
       "requireSignedVersion": true
     }
