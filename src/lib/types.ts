@@ -19,6 +19,8 @@ export interface Settings {
   notifyWhenDone: boolean;
   /** Leaves out `node_modules` and `target`. */
   skipRebuildable: boolean;
+  /** Looks for new versions of the app on its own. */
+  autoUpdate: boolean;
   welcomed: boolean;
 }
 
@@ -112,6 +114,13 @@ export interface Backup {
 export interface Existing {
   id: Section;
   paths: string[];
+}
+
+/** A version of the app newer than this one. */
+export interface Release {
+  version: string;
+  /** Markdown. */
+  notes: string;
 }
 
 export interface AppError {

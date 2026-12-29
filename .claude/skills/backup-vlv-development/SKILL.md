@@ -20,6 +20,7 @@ description: Build, fix, test and package Backup vlv, the macOS backup app made 
 | What can run, and settings in memory | `src-tauri/src/engine.rs` |
 | NAS, external disks and free space | `src-tauri/src/destination.rs` |
 | Brave, Claude and keeping the Mac awake | `src-tauri/src/macos.rs` |
+| New versions of the app | `src-tauri/src/update.rs`, `src/components/UpdateDialog.svelte`, `scripts/package-update.sh` |
 | The menu and quitting | `menu.rs`, `lib.rs` |
 | An action or shared state | `src/lib/app.svelte.ts` |
 | How a backup ended | `src/lib/report.ts` |

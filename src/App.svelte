@@ -14,6 +14,7 @@
   import Restore from './components/Restore.svelte';
   import Running from './components/Running.svelte';
   import Settings from './components/Settings.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import { app } from './lib/app.svelte';
   import { language } from './lib/i18n.svelte';
@@ -50,6 +51,7 @@
   {#if app.confirming}<ConfirmDialog there={app.confirming} />{/if}
   {#if app.cleaning}<CleanDialog old={app.cleaning.old} keep={app.cleaning.keep} />{/if}
   {#if app.password}<PasswordDialog kind={app.password.kind} wrong={app.password.wrong} />{/if}
+  {#if app.updating && app.update}<UpdateDialog update={app.update} />{/if}
   {#if app.leaving}<LeavingDialog />{/if}
   {#if app.error}<ErrorNotice error={app.error} />{/if}
 {/await}

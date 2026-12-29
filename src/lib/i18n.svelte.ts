@@ -211,7 +211,7 @@ export const messages = {
   accessOpen: ['Open System Settings with the button', 'Abre Ajustes del Sistema con el botón'],
   accessTurnOn: ['Turn on Backup vlv in the list', 'Activa Backup vlv en la lista'],
   accessBack: ['Come back here. macOS may ask to reopen the app', 'Vuelve aquí. macOS puede pedir abrir de nuevo la app'],
-  accessNote: ['Nothing leaves your Mac except to the place that you choose.', 'Nada sale de tu Mac, salvo al lugar que tú elijas.'],
+  accessNote: ['Your files only go to the place that you choose.', 'Tus archivos solo van al lugar que tú elijas.'],
   openSettings: ['Open System Settings', 'Abrir Ajustes del Sistema'],
   notNow: ['Not now', 'Ahora no'],
 
@@ -247,6 +247,21 @@ export const messages = {
   access: ['Full Disk Access', 'Acceso total al disco'],
   accessOn: ['Allowed. The backup can read all your folders.', 'Permitido. El respaldo puede leer todas tus carpetas.'],
   accessOff: ['Not allowed. The backup could be missing files.', 'Sin permiso. Al respaldo le podrían faltar archivos.'],
+
+  autoUpdate: ['Look for updates', 'Buscar actualizaciones'],
+  autoUpdateText: ['On opening the app and every 6 hours, in GitHub. It sends nothing of yours and installs nothing on its own.', 'Al abrir la app y cada 6 horas, en GitHub. No envía nada tuyo ni instala nada por su cuenta.'],
+  updateCheck: ['Check now', 'Buscar ahora'],
+  updateLooking: ['Checking…', 'Buscando…'],
+  youHave: ['You have version {version}.', 'Tienes la versión {version}.'],
+  updateNone: ['It is the newest one.', 'Es la más reciente.'],
+  updateTo: ['Update to {version}', 'Actualizar a {version}'],
+  updateTitle: ['Version {version} is available', 'Ya está la versión {version}'],
+  updateRestart: ['The app restarts. Your backups and settings stay.', 'La app se reinicia. Tus respaldos y ajustes se quedan.'],
+  updateWait: ['Something is running. You can update when it ends.', 'Hay algo en curso. Podrás actualizar cuando termine.'],
+  updateDownloading: ['Downloading: {percent} %', 'Descargando: {percent} %'],
+  updateInstalling: ['Installing…', 'Instalando…'],
+  updateNow: ['Update and restart', 'Actualizar y reiniciar'],
+  later: ['Later', 'Más tarde'],
 
   version: ['Version', 'Versión'],
   tagline: ['Your backup, when you want it.', 'Tu respaldo, cuando tú quieras.'],
@@ -298,6 +313,10 @@ export const messages = {
   'error.gone': ['That backup is no longer there', 'Ese respaldo ya no está'],
   'error.no_target': ['Choose the folder again', 'Elige de nuevo la carpeta'],
   'error.unread': ['The backup has to be read first', 'Primero hay que leer el respaldo'],
+  'error.update_off': ['This build does not update itself. Download new versions from GitHub', 'Esta compilación no se actualiza sola. Descarga las versiones nuevas desde GitHub'],
+  'error.update_network': ['GitHub could not be reached for the update', 'No se pudo consultar la actualización en GitHub'],
+  'error.update_signature': ['The update does not have a valid signature from the author, so it was not installed', 'La actualización no tiene una firma válida del autor, así que no se instaló'],
+  'error.update': ['The update could not be installed. Check that the app is in Applications', 'No se pudo instalar la actualización. Revisa que la app esté en Aplicaciones'],
   'error.other': ['Something went wrong', 'Algo salió mal'],
 } satisfies Record<string, [string, string]>;
 

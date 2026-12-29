@@ -1,8 +1,8 @@
 /** Calls to the Rust side. In a plain browser (`npm run dev`) fictional data answers instead. */
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { demo } from './demo';
-import type { Backup, Cleaned, Destination, Existing, Files, Measured, Mode, Open, Page, Past, Program, Progress, Report, Section, Settings, Snapshot } from './types';
+import type { Backup, Cleaned, Destination, Existing, Files, Measured, Mode, Open, Page, Past, Program, Progress, Release, Report, Section, Settings, Snapshot } from './types';
 
 export interface Api {
   load(): Promise<Snapshot>;
@@ -53,6 +53,12 @@ export interface Api {
   restore(id: string, ids: Section[], picks: number[] | null, mode: Mode, elsewhere: boolean): Promise<Report>;
   openBackup(): Promise<void>;
   openPage(page: Page): Promise<void>;
+  /** `null` if this is the newest version. */
+  checkUpdate(): Promise<Release | null>;
+  /** Tells the percentage. Ends at once if it was already downloaded. */
+  downloadUpdate(tell: (percent: number) => void): Promise<void>;
+  /** Replaces the app and opens the new one. */
+  installUpdate(): Promise<void>;
   /** Cancels what is running and closes the app. */
   quit(): Promise<void>;
   onMeasured(run: (measured: Measured) => void): Promise<unknown>;
@@ -60,7 +66,7 @@ export interface Api {
   /** From 0 to 1. */
   onReading(run: (part: number) => void): Promise<unknown>;
   /** From the menu, or because the user wants to close the window during a backup. */
-  onGo(run: (to: 'settings' | 'about' | 'leaving') => void): Promise<unknown>;
+  onGo(run: (to: 'settings' | 'about' | 'update' | 'leaving') => void): Promise<unknown>;
 }
 
 const real: Api = {
@@ -98,11 +104,14 @@ const real: Api = {
   restore: (id, ids, picks, mode, elsewhere) => invoke('restore', { id, ids, picks, mode, elsewhere }),
   openBackup: () => invoke('open_backup'),
   openPage: (page) => invoke('open_page', { page }),
+  checkUpdate: () => invoke('check_update'),
+  downloadUpdate: (tell) => invoke('download_update', { progress: new Channel<number>(tell) }),
+  installUpdate: () => invoke('install_update'),
   quit: () => invoke('quit'),
   onMeasured: (run) => listen<Measured>('measured', (event) => run(event.payload)),
   onProgress: (run) => listen<Progress>('progress', (event) => run(event.payload)),
   onReading: (run) => listen<number>('reading', (event) => run(event.payload)),
-  onGo: (run) => listen<'settings' | 'about' | 'leaving'>('go', (event) => run(event.payload)),
+  onGo: (run) => listen<'settings' | 'about' | 'update' | 'leaving'>('go', (event) => run(event.payload)),
 };
 
 export const api: Api = isTauri() ? real : demo();

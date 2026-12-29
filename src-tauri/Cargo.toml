@@ -22,6 +22,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 # Two copies of the app must not write the same backup.
 tauri-plugin-single-instance = "2"
+# Installs new versions of the app, only with a good signature.
+tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Compresses, and checks what arrived. `zlib-rs` is the fast version, also in Rust.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version } from '../../package.json';
   import { app } from '../lib/app.svelte';
   import { t } from '../lib/i18n.svelte';
   import About from './About.svelte';
@@ -47,6 +48,14 @@
           <div class="grow"><div class="title">{t('password')}</div><div class="small muted">{t(app.encrypts ? 'passwordOn' : 'passwordOff')}</div></div>
           {#if app.encrypts}<button class="plain" onclick={app.askPassword}>{t('changePassword')}</button>{/if}
           <Switch label={t('password')} on={app.encrypts} onchange={app.encrypts ? app.removePassword : app.askPassword} />
+        </div>
+        <div class="row">
+          <div class="grow">
+            <div class="title">{t('autoUpdate')}</div><div class="small muted">{t('autoUpdateText')}</div>
+            <div class="small muted" role="status">{t('youHave', { version })}{#if app.newest}{' '}{t('updateNone')}{/if}</div>
+          </div>
+          <button class="plain" disabled={app.lookingForUpdate} onclick={app.checkUpdate}>{t(app.lookingForUpdate ? 'updateLooking' : 'updateCheck')}</button>
+          <Switch label={t('autoUpdate')} on={settings.autoUpdate} onchange={(autoUpdate) => app.change({ autoUpdate })} />
         </div>
         <div class="row">
           <div class="grow"><div class="title">{t('access')}</div><div class="small muted">{t(app.access ? 'accessOn' : 'accessOff')}</div></div>

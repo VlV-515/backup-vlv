@@ -105,9 +105,16 @@ npm install
 ditto "dist/Backup vlv.app" "/Applications/Backup vlv.app"
 ```
 
+## Updates
+
+On opening, and every 6 hours while it is open, the app asks GitHub for the last release. When there is a new one, a button appears above **Settings**. Nothing is downloaded or installed until you choose **Update and restart**, never during a backup or a restoration, and only versions signed by the author are accepted.
+
+You can turn the search off in **Settings**, and still use **Check now**. Version 1.0.0 does not have this: install the next one by hand.
+
 ## Privacy and safety
 
-- No account, no telemetry and no network use, except your own NAS.
+- No account and no telemetry. Your files only go to the place that you choose.
+- Apart from your NAS, the app only connects to its releases on GitHub, to look for [updates](#updates) and download the one you accept. It sends nothing about you, your files or your backups, though GitHub sees your IP address, like any site. You can turn it off.
 - **Without a password, the archives are not encrypted.** They can have keys, sessions and history: use a password, or save them only where you trust.
 - The app never deletes your files. It only changes them when you restore, and keeps what was there.
 

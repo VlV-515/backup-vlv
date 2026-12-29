@@ -14,6 +14,7 @@ pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
         true,
         &[
             &own("about", t("About Backup vlv", "Acerca de Backup vlv"), None)?,
+            &own("update", t("Check for Updates…", "Buscar actualizaciones…"), None)?,
             &line()?,
             &own("settings", t("Settings…", "Ajustes…"), Some("Cmd+,"))?,
             &line()?,

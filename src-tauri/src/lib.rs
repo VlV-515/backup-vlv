@@ -21,6 +21,7 @@ mod sections;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod update;
 
 use backup::{Open, Secrets, Tools};
 use engine::Engine;
@@ -125,7 +126,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(engine)
+        .manage(update::Pending::default())
         .setup(|app| {
             // Only here: a second copy of the app never gets this far.
             std::thread::spawn(move || restore::clean_old_stages(&home, true));
@@ -171,6 +174,9 @@ pub fn run() {
             commands::open_backup,
             commands::quit,
             commands::open_page,
+            update::check_update,
+            update::download_update,
+            update::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the app");

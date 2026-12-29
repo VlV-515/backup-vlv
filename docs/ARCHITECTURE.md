@@ -22,6 +22,7 @@ src-tauri/src/
   measure.rs         sizes, and what cannot be read
   destination.rs     where backups go
   settings.rs        one JSON file
+  update.rs          new versions of the app; the only network code
   place.rs           the home folder, real or fictional
   macos.rs           Brave, Claude, sleep, Trash and notifications
 rescue/              the script that restores without the app
@@ -143,6 +144,20 @@ Closing the window or pressing ⌘Q during a backup asks first. Quit is our own 
 the one of macOS does not ask. Quitting from the Dock or shutting down cannot be stopped, so
 the app cancels and has five seconds to delete the partial file.
 
+## Updates
+
+The app asks for `latest.json` in its GitHub releases on opening and every 6 hours, unless that is off, and only
+after the first screen was answered. A search that fails on its own says nothing.
+It downloads only after a click. The package must have the signature of the key in `tauri.conf.json` for the version that it announces, so neither a changed file nor an old version passed off as
+new is installed. That signature is the author's, apart from the one of macOS.
+
+Replacing the app takes the same turn as a backup or a restoration: with one running, Rust refuses, and from then on nothing starts until the
+app opens again. If the window of the update is closed during the download, the app does not restart and the package waits.
+The interface never calls the plugin, only three commands of our own. Without a public key, or outside a packaged
+app, all this is off.
+
+Every version is signed with the same certificate, so macOS keeps Full Disk Access and the Keychain keeps opening for the app.
+
 ## Permissions
 
 macOS does not say whether an app has Full Disk Access, so the app tries to open what needs it.
@@ -160,6 +175,7 @@ section that cannot be read says so.
 | `objc2-user-notifications`, `block2` | Say that it ended, if the user is in another app. macOS asks for permission the first time that something runs |
 | `age` | Encrypt with a password, without inventing a format. It is the largest one: about 70 packages |
 | `security-framework` | Keep the password in the Keychain |
+| `tauri-plugin-updater` | Check the signature of a new version and put it in place of this one |
 | `tauri-plugin-dialog`, `-opener`, `-single-instance` | Choose a folder, open the backup, only one app |
 
 There is no `unsafe` code.

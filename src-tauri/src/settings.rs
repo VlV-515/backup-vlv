@@ -38,6 +38,8 @@ pub struct Preferences {
     pub notify_when_done: bool,
     /// Leaves out what can be downloaded or built again.
     pub skip_rebuildable: bool,
+    /// Looks for new versions of the app on its own.
+    pub auto_update: bool,
     /// The user already answered the first screen, about Full Disk Access.
     pub welcomed: bool,
 }
@@ -51,6 +53,7 @@ impl Default for Preferences {
             open_when_done: true,
             notify_when_done: true,
             skip_rebuildable: false,
+            auto_update: true,
             welcomed: false,
         }
     }

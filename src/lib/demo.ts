@@ -19,6 +19,7 @@ export function demo(): Api {
     openWhenDone: true,
     notifyWhenDone: true,
     skipRebuildable: false,
+    autoUpdate: true,
     welcomed: !has('access'),
   };
   let broken = has('broken');
@@ -148,6 +149,19 @@ export function demo(): Api {
     stop: async () => void (stopped = true),
     openBackup: async () => {},
     openPage: async () => {},
+    checkUpdate: async () => {
+      await wait(400);
+      if (has('nogithub')) throw { code: 'update_network', detail: 'error sending request' };
+      return has('update') ? { version: '9.0.0', notes: '## New\n\n- **Fictional feature:** only to see this window.\n\n## Fixed\n\n- Nothing real.' } : null;
+    },
+    downloadUpdate: async (tell) => {
+      for (let percent = 0; percent <= 100; percent += 5) {
+        tell(percent);
+        await wait(80);
+      }
+      if (query.get('update') === 'fail') throw { code: 'update_signature', detail: 'The signature verification failed' };
+    },
+    installUpdate: async () => {},
     quit: async () => location.reload(),
     onMeasured: async (run) => (measured = run),
     onProgress: async (run) => (progress = run),

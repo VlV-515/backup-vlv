@@ -28,6 +28,8 @@ pub struct Engine {
     sizes: Mutex<HashMap<Id, Size>>,
     busy: AtomicBool,
     stop: AtomicBool,
+    /// A new version took the place of this one, which is about to close.
+    replaced: AtomicBool,
     last: Mutex<Option<PathBuf>>,
     /// Folders where the user looked for backups, and those that were found.
     looked: Mutex<Vec<PathBuf>>,
@@ -92,6 +94,7 @@ impl Engine {
             sizes: Mutex::default(),
             busy: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            replaced: AtomicBool::new(false),
             last: Mutex::default(),
             looked: Mutex::default(),
             found: Mutex::default(),
@@ -317,8 +320,20 @@ impl Engine {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(AppError::new("busy", ""));
         }
+        let busy = Busy(&self.busy);
+        if self.replaced.load(Ordering::SeqCst) {
+            return Err(AppError::new("busy", ""));
+        }
         self.stop.store(false, Ordering::SeqCst);
-        Ok(Busy(&self.busy))
+        Ok(busy)
+    }
+
+    /// Puts a new version of the app in place of this one. Never while something runs, and nothing starts after.
+    pub fn replace_app(&self, install: impl FnOnce() -> Result<()>) -> Result<()> {
+        let _busy = self.begin()?;
+        install()?;
+        self.replaced.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     pub fn back_up(&self, ids: &[Id], tell: &mut dyn FnMut(&Progress)) -> Result<Report> {

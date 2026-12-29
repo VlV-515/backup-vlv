@@ -2,7 +2,18 @@
 import { api } from './api';
 import { coded, language, t } from './i18n.svelte';
 import { ending } from './report';
-import type { AppError, Backup, Destination, Entry, Existing, Files, Job, Measured, Mode, Open, Page, Past, Program, Progress, Report, Section, Settings, Snapshot } from './types';
+import type { AppError, Backup, Destination, Entry, Existing, Files, Job, Measured, Mode, Open, Page, Past, Program, Progress, Release, Report, Section, Settings, Snapshot } from './types';
+
+/** How often it looks for a new version, and how often it sees whether it is time. */
+const LOOK_EVERY = 6 * 3_600_000;
+const TICK = 5 * 60_000;
+
+/** A new version of the app. `error` is why it could not be installed. */
+export interface Update extends Release {
+  phase: 'found' | 'downloading' | 'installing';
+  percent: number;
+  error: { text: string; detail: string } | null;
+}
 
 export type Screen = 'backup' | 'restore' | 'backups' | 'settings';
 
@@ -31,6 +42,13 @@ class App {
   progress = $state<Progress | null>(null);
   report = $state<Report | null>(null);
   error = $state<{ text: string; detail: string } | null>(null);
+  update = $state<Update | null>(null);
+  /** The window of the new version. */
+  updating = $state(false);
+  /** Looking for a new version because the user asked. */
+  lookingForUpdate = $state(false);
+  /** The user asked, and there is nothing newer. */
+  newest = $state(false);
 
   /** `undefined` until they are known. */
   backups = $state<Backup[] | undefined>();
@@ -74,6 +92,7 @@ class App {
     await api.onReading((part) => (this.reading = this.reading === null ? null : part));
     await api.onGo((to) => {
       if (to === 'leaving') this.leaving = !this.idle;
+      else if (to === 'update') this.askForUpdate();
       else [this.screen, this.tab] = ['settings', to === 'about' ? 'about' : 'general'];
     });
     this.access = await api.hasFullAccess();
@@ -85,6 +104,8 @@ class App {
       return;
     }
     if (!this.welcoming) void this.look();
+    this.updateIfTime();
+    setInterval(this.updateIfTime, TICK);
   };
 
   private take(snapshot: Snapshot) {
@@ -146,6 +167,7 @@ class App {
     const next = { ...$state.snapshot(this.settings), ...change } as Settings;
     const saved = await this.attempt(() => api.saveSettings(next));
     if (saved) this.take(saved);
+    if (change.autoUpdate || change.welcomed) this.updateIfTime();
   };
   toggle = (id: Section) => {
     const out = this.settings?.unchecked ?? [];
@@ -361,6 +383,56 @@ class App {
     this.report = null;
     void this.look();
     if (this.job !== 'backup') void this.findBackups();
+  };
+
+  private lookedForUpdate: number | null = null;
+  /** On opening and every six hours, also after the Mac slept. Never before the first screen is answered. */
+  private updateIfTime = () => {
+    if (!this.settings?.autoUpdate || this.welcoming) return;
+    const since = Date.now() - (this.lookedForUpdate ?? -Infinity);
+    // A clock that was set back does not stop it.
+    if (since >= 0 && since < LOOK_EVERY) return;
+    this.lookedForUpdate = Date.now();
+    void this.findUpdate(api.checkUpdate).catch(() => {});
+  };
+  private findUpdate = async (look: () => Promise<Release | null | undefined>) => {
+    const found = await look();
+    // `undefined` is an error, and one on its way stays.
+    if (found === undefined || (this.update && this.update.phase !== 'found')) return;
+    if (!found) this.update = null;
+    else if (this.update?.version !== found.version) this.update = { ...found, phase: 'found', percent: 0, error: null };
+    return found;
+  };
+  /** From the menu: Settings shows the answer. */
+  private askForUpdate = () => {
+    if (!this.updating) [this.screen, this.tab] = ['settings', 'general'];
+    void this.checkUpdate();
+  };
+  checkUpdate = async () => {
+    if (this.lookingForUpdate) return;
+    [this.lookingForUpdate, this.newest] = [true, false];
+    const found = await this.findUpdate(() => this.attempt(api.checkUpdate));
+    [this.lookingForUpdate, this.newest] = [false, found === null];
+    if (this.update && !this.error) this.updating = true;
+  };
+  /** Downloads the new version, replaces the app and opens it again. */
+  installUpdate = async () => {
+    const { update } = this;
+    if (update?.phase !== 'found' || !this.idle) return;
+    [update.phase, update.percent, update.error] = ['downloading', 0, null];
+    try {
+      await api.downloadUpdate((percent) => (update.percent = percent));
+      // Closed meanwhile: restarting now would be a surprise. What was downloaded waits.
+      if (this.updating) {
+        update.phase = 'installing';
+        await api.installUpdate();
+        return;
+      }
+    } catch (error) {
+      const { code, detail } = error as AppError;
+      update.error = { text: coded(code), detail };
+    }
+    update.phase = 'found';
   };
 
   quit = () => api.quit();

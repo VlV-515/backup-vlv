@@ -36,7 +36,7 @@ The browser version accepts `?lang=es`, `?theme=light`, `?first` (no destination
 not connected), `?tight` (little space), `?brave` (Brave is open), `?claude` (Claude is open), `?single` (a backup in one file), `?empty` (no backups), `?full` (the newest backup has everything), `?own` (an own folder), `?notrash` (a disk without Trash), `?password` (new backups have one),
 `?locked` (the backups ask for it: `demo1234`), `?denied` (without permission),
 `?access` (first screen), `?notes` (something could not be read), `?failure` (the NAS leaves in the middle),
-`?broken` (damaged settings) and `?time=2000` (duration of a backup, in milliseconds).
+`?broken` (damaged settings), `?update` (there is a new version), `?update=fail` (its download fails), `?nogithub` (GitHub does not answer) and `?time=2000` (duration of a backup, in milliseconds).
 
 ## Check
 
@@ -54,6 +54,9 @@ not connected), `?tight` (little space), `?brave` (Brave is open), `?claude` (Cl
 from `package.json`. Set `CODESIGN_IDENTITY` to sign with a Developer ID.
 
 `./scripts/package-release.sh` also leaves the zip and its checksum for a release. See [RELEASE.md](RELEASE.md).
+
+`./scripts/package-update.sh` signs the app in `dist/` as an update and writes `latest.json`. It needs the
+[key for updates](RELEASE.md#key-for-updates).
 
 Without a certificate, macOS sees each build as another app and forgets its permissions. Run
 `./scripts/local-certificate.sh` once to create one in the login keychain, only for this Mac;

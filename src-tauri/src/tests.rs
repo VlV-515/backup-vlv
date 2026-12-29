@@ -922,3 +922,37 @@ fn merging_in_a_folder_of_another_disk_keeps_the_older_ones_there() {
     assert!(run(&["detach", mount, "-force"]));
     assert_eq!((states(&report), new, old), (vec![State::Restored], "<p>hola".into(), Some("older".into())), "{report:?}");
 }
+
+#[test]
+fn a_new_version_never_arrives_in_the_middle_of_something() {
+    let mac = Mac::new();
+    let engine = mac.engine();
+    let mut refused = Vec::new();
+    let during = &mut |_: &Progress| {
+        refused.push(engine.replace_app(|| panic!("replaced during a backup")).unwrap_err().code);
+    };
+    let report = engine.back_up(&all(), during).unwrap();
+    assert!(!refused.is_empty() && refused.iter().all(|code| *code == "busy"));
+    assert!(states(&report).iter().all(|state| *state == State::Verified), "{report:?}");
+
+    // One that fails leaves the app as it was.
+    engine.replace_app(|| Err(crate::error::AppError::new("update", ""))).unwrap_err();
+    back_up(&engine, &[Id::Ssh]);
+    // While it is replaced, and until it closes, nothing starts.
+    let refused = || assert_eq!(engine.back_up(&[Id::Ssh], &mut |_| {}).unwrap_err().code, "busy");
+    let install = || {
+        refused();
+        Ok(())
+    };
+    engine.replace_app(install).unwrap();
+    refused();
+    assert!(!engine.is_running());
+}
+
+#[test]
+fn settings_of_earlier_versions_look_for_updates() {
+    let mac = Mac::new();
+    put(mac.home.join("Library/Application Support/BackupVLv/settings.json"), r#"{ "openWhenDone": false }"#);
+    let settings = crate::settings::load(&Place::fictional(&mac.home).unwrap()).unwrap().preferences;
+    assert!(!settings.open_when_done && settings.auto_update);
+}
