@@ -57,8 +57,8 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 ### Restaurar
 
 - Detecta tres formatos: carpeta seccionada (`<Nombre>-FECHA.tar.gz` por sección, que adentro traen `<Nombre>-FECHA/<dest>`), `FECHA.tar.gz` de `--full` (se extrae entero a un temporal; `claude` va bajo `Claudio/`) o la carpeta `--full` ya descomprimida.
-- Orden fijo `ORDEN_REST`: home, ssh, gpg, desktop, pictures, documents, music, sites, brave, claude (siempre al final). Brave y Claude/Claude Code abiertos bloquean (salvo `--destino`).
-- Reemplazar (default) mueve lo existente a `<ruta>.antes-FECHA-HORA[-n]` y copia con `ditto`; mezclar usa `rsync -a --update` / `cp` si es más nuevo. Nunca borra. Tras ssh/gpg ajusta permisos (700 carpetas, 600 llaves, 644 `.pub`). El Brewfile va a `~/Brewfile` y al final se imprime `brew bundle install --file="$HOME/Brewfile"` (o se corre con `--con-brew`).
+- Orden fijo `ORDEN_REST`: home, ssh, gpg, tauri, desktop, pictures, documents, music, sites, brave, claude (siempre al final). Brave y Claude/Claude Code abiertos bloquean (salvo `--destino`).
+- Reemplazar (default) mueve lo existente a `<ruta>.antes-FECHA-HORA[-n]` y copia con `ditto`; mezclar usa `rsync -a --update` / `cp` si es más nuevo. Nunca borra. Tras ssh/gpg/tauri ajusta permisos (700 carpetas, 600 llaves, 644 `.pub`). El Brewfile va a `~/Brewfile` y al final se imprime `brew bundle install --file="$HOME/Brewfile"` (o se corre con `--con-brew`).
 - `descomprimir` revisa el archivo con `gzip -t` antes de usarlo. Si está dañado o no hay espacio, esa sección falla y no se toca nada de ella; las demás siguen y el código de salida no es 0.
 - `apartar` mueve lo que había. macOS no deja mover Escritorio, Documentos, Imágenes ni Música: ahí mueve lo de adentro.
 - `respaldar` copia el propio script dentro de cada carpeta de respaldo (`copiar_herramienta`) para restaurar en otro Mac.
@@ -75,4 +75,4 @@ Flujo único: parsear banderas, resolver secciones, escanear tamaños, y luego u
 
 ## Datos sensibles
 
-Los archivos de las secciones `ssh`, `gpg`, `claude` (incluye `~/.claude.json`), `home` (`.config/gh`, `.zsh_history`) y `brave` contienen llaves, tokens o sesiones sin cifrar. Nunca imprimas su contenido al verificar un respaldo (cuenta filas con `sqlite3 ... 'select count(*)'`, no el contenido). Brave cifra contraseñas y cookies con una llave del Keychain de cada Mac, por eso al restaurar en otro Mac no se descifran; el script lo avisa al final.
+Los archivos de las secciones `ssh`, `gpg`, `tauri`, `claude` (incluye `~/.claude.json`), `home` (`.config/gh`, `.zsh_history`) y `brave` contienen llaves, tokens o sesiones sin cifrar. Nunca imprimas su contenido al verificar un respaldo (cuenta filas con `sqlite3 ... 'select count(*)'`, no el contenido). Brave cifra contraseñas y cookies con una llave del Keychain de cada Mac, por eso al restaurar en otro Mac no se descifran; el script lo avisa al final.

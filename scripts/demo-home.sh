@@ -25,6 +25,8 @@ text .ssh/id_ed25519 "This is not a real key"
 text .ssh/id_ed25519.pub "This is not a real key"
 chmod 700 .ssh
 chmod 600 .ssh/id_ed25519
+text .tauri/demo.key "This is not a real key"
+chmod 600 .tauri/demo.key
 file Desktop/launch-poster.psd 3
 BRAVE="Library/Application Support/BraveSoftware/Brave-Browser/Default"
 file "$BRAVE/History" 2

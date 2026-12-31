@@ -25,8 +25,8 @@ ARCHIVO="$RAIZ.tar.gz"
 # ============================================================================================
 # Datos: secciones disponibles
 # ============================================================================================
-SEC_KEYS=(claude ssh gpg desktop brave pictures documents music sites home)
-SEC_NOMS=(Claudio SSH GPG Desktop Brave Pictures Documents Music Sites home)
+SEC_KEYS=(claude ssh gpg tauri desktop brave pictures documents music sites home)
+SEC_NOMS=(Claudio SSH GPG Tauri Desktop Brave Pictures Documents Music Sites home)
 
 # excl_sec <clave>: patrones (uno por línea) de lo que NO se respalda dentro de esa sección.
 # Solo cachés regenerables de Brave; todo lo demás del perfil (extensiones, historial,
@@ -51,6 +51,7 @@ items_de() {
         "Library/Application Support/Claude|ApplicationSupport/Claude|Application Support/Claude|0" ;;
     ssh)       printf '%s\n' ".ssh|.ssh|.ssh|0" ;;
     gpg)       printf '%s\n' ".gnupg|.gnupg|.gnupg|1" ;;
+    tauri)     printf '%s\n' ".tauri|.tauri|.tauri|1" ;;
     desktop)   printf '%s\n' "Desktop|Desktop|Desktop|0" ;;
     brave)     printf '%s\n' "Library/Application Support/BraveSoftware/Brave-Browser|BraveSoftware/Brave-Browser|Brave (perfil)|1" ;;
     pictures)  printf '%s\n' "Pictures|Pictures|Pictures|0" ;;
@@ -78,6 +79,7 @@ normaliza() { # alias -> clave canónica (falla si no existe)
     claude | claudio) echo claude ;;
     ssh) echo ssh ;;
     gpg | gnupg) echo gpg ;;
+    tauri) echo tauri ;;
     desktop | escritorio) echo desktop ;;
     brave) echo brave ;;
     pictures | imagenes) echo pictures ;;
@@ -378,19 +380,19 @@ ${NEG}Opciones de restaurar:${NC}
   --dry-run, -n     Muestra qué haría sin tocar nada
   --si              No pide confirmación
   --con-brew        Tras restaurar el Brewfile, corre brew bundle install
-  Orden: home, ssh, gpg, desktop, pictures, documents, music, sites, brave, claude (siempre al final).
+  Orden: home, ssh, gpg, tauri, desktop, pictures, documents, music, sites, brave, claude (siempre al final).
   Brave y Claude deben estar cerrados; restaura claude desde una Terminal normal.
-  Tras ssh/gpg se ajustan permisos (carpetas 700, llaves 600).
+  Tras ssh/gpg/tauri se ajustan permisos (carpetas 700, llaves 600).
 
 ${NEG}Secciones:${NC}
-  claude, ssh, gpg, desktop, brave, pictures, documents, music, sites, home
+  claude, ssh, gpg, tauri, desktop, brave, pictures, documents, music, sites, home
   (alias: claudio, gnupg, escritorio, imagenes, documentos, musica)
   brave respalda todo el perfil (extensiones, historial, contraseñas, cookies, pestañas,
   ajustes) sin las cachés regenerables. Brave debe estar cerrado (Cmd+Q): si está abierto, en
   el respaldo completo se omite con un aviso, y con --solo brave el script se detiene.
   home incluye .zshrc, .gitconfig, .zprofile, .zsh_history (historial de la consola),
   .oh-my-zsh/custom, .config y un Brewfile generado con Homebrew.
-  Lo opcional que no exista (.gnupg, .vimrc, etc.) se omite sin avisar.
+  Lo opcional que no exista (.gnupg, .tauri, .vimrc, etc.) se omite sin avisar.
 
 ${NEG}Ejemplos:${NC}
   ./respaldo-mac.sh respaldar                       Todo, un archivo por sección
@@ -403,7 +405,7 @@ ${NEG}Ejemplos:${NC}
 ${NEG}Notas:${NC}
   - Si corres el modo seccionado varias veces el mismo día, las secciones nuevas se suman
     a la misma carpeta. Si una sección ya existe ese día, el script se detiene sin tocar nada.
-  - Los archivos de ssh, gpg, claude y home (.config guarda tokens como el de gh y
+  - Los archivos de ssh, gpg, tauri, claude y home (.config guarda tokens como el de gh y
     .zsh_history puede traer contraseñas o tokens escritos en comandos) contienen datos
     sensibles sin cifrar: no los subas a ninguna nube pública.
   - Archivos sin permiso de lectura se omiten y quedan en ~/Downloads/${FECHA}-errores.log.
@@ -856,7 +858,7 @@ cmd_respaldar() {
 # Subcomando: restaurar
 # ============================================================================================
 # Orden de restauración: lo ligero primero, Brave y Claude al final (Claude siempre último).
-ORDEN_REST=(home ssh gpg desktop pictures documents music sites brave claude)
+ORDEN_REST=(home ssh gpg tauri desktop pictures documents music sites brave claude)
 
 idx_sec() { # idx_sec <clave> -> índice en SEC_KEYS
   local i
@@ -1254,8 +1256,8 @@ cmd_restaurar() {
       fi
     done <<< "$(items_de "$k")"
     rm -rf "$TMPD/x$i"
-    if [ "$k" = ssh ] || [ "$k" = gpg ]; then
-      if [ "$k" = ssh ]; then arreglar_permisos "$DEST_HOME/.ssh"; else arreglar_permisos "$DEST_HOME/.gnupg"; fi
+    if [ "$k" = ssh ] || [ "$k" = gpg ] || [ "$k" = tauri ]; then
+      case "$k" in gpg) arreglar_permisos "$DEST_HOME/.gnupg" ;; *) arreglar_permisos "$DEST_HOME/.$k" ;; esac
       printf '  %s🔐 permisos de %s: %d ajustes%s\n' "$GRIS" "$k" "$PERM_CAMBIOS" "$NC"
     fi
   done

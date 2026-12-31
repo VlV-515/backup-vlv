@@ -1,5 +1,5 @@
 /** The same shapes as in Rust. */
-export type Known = 'claude' | 'ssh' | 'gpg' | 'desktop' | 'brave' | 'pictures' | 'documents' | 'music' | 'sites' | 'home';
+export type Known = 'claude' | 'ssh' | 'gpg' | 'tauri' | 'desktop' | 'brave' | 'pictures' | 'documents' | 'music' | 'sites' | 'home';
 /** An own folder has its path in the home folder: `own:Work/Movies`. */
 export type Section = Known | `own:${string}`;
 export type State = 'waiting' | 'packing' | 'verifying' | 'verified' | 'unpacking' | 'restored' | 'checking' | 'good' | 'warned' | 'skipped' | 'failed' | 'cancelled';

@@ -27,7 +27,7 @@ A backup that looks good and is not is the worst bug this app can have.
 - With a password, a backup never starts without it, and nothing is saved in clear next to it. The password is only in
   the Keychain: never in settings, arguments, messages or errors. Those used before are kept there.
 - Without a password, archives have keys and sessions without encryption. They are created with mode 600. Never print
-  what is inside `ssh`, `gpg`, `claude`, `home` or `brave`.
+  what is inside `ssh`, `gpg`, `tauri`, `claude`, `home` or `brave`.
 - Brave is skipped while it is open. Its databases would be copied half written. Claude is also skipped
   if it is open when it is restored.
 - If the settings cannot be read, stop and say so.

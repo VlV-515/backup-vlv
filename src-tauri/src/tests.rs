@@ -47,6 +47,8 @@ impl Mac {
         put(home.join("Library/Application Support/Claude/a"), "a");
         put(home.join(".ssh/id_ed25519"), "not a real key");
         mode(&home.join(".ssh/id_ed25519"), 0o600);
+        put(home.join(".tauri/demo.key"), "not a real key");
+        mode(&home.join(".tauri/demo.key"), 0o600);
         put(home.join("Desktop/nota.txt"), "hola");
         put(home.join("Pictures/2026/Playa ñandú 🌊.jpg"), vec![9; 3_000_000]);
         put(home.join("Sites/app/index.html"), "<p>hola");
@@ -121,7 +123,7 @@ fn the_rescue_script_restores_what_the_app_saves() {
         .arg("--si");
     let output = script.env("HOME", &mac.home).env("LC_ALL", "en_US.UTF-8").output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-    let items = [".claude", ".claude.json", ".ssh", "Desktop", "Sites", ".zshrc", ".config"];
+    let items = [".claude", ".claude.json", ".ssh", ".tauri", "Desktop", "Sites", ".zshrc", ".config"];
     for item in items.into_iter().chain(["Library/Application Support/Claude"]) {
         let same = Command::new("/usr/bin/diff").arg("-r").arg(mac.home.join(item)).arg(restored.join(item)).status().unwrap();
         assert!(same.success(), "{item}");
@@ -361,7 +363,7 @@ fn restores_everything_on_a_new_mac() {
     assert!(states(&report).iter().all(|state| *state == State::Restored), "{report:?}");
     assert!(steps.is_sorted() && steps.last() == Some(&1.0), "{steps:?}");
     assert!(report.sections.iter().all(|one| one.kept.is_empty()));
-    for item in [".claude", ".claude.json", ".ssh", "Desktop", "Sites", ".zshrc", ".config", "Library/Application Support/Claude"]
+    for item in [".claude", ".claude.json", ".ssh", ".tauri", "Desktop", "Sites", ".zshrc", ".config", "Library/Application Support/Claude"]
     {
         assert!(same(&mac.home.join(item), &new.join(item)), "{item}");
     }

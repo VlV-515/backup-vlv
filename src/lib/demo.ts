@@ -3,7 +3,7 @@ import type { Api } from './api';
 import type { Backup, Destination, Entry, Known, Past, Measured, Outcome, Progress, Section, Settings, State } from './types';
 
 const known: Record<Known, number> = {
-  claude: 3.4e9, ssh: 9e3, gpg: 0, desktop: 0.9e9, brave: 1.1e9, pictures: 4.1e9, documents: 3.8e9, music: 0.7e9, sites: 17.2e9, home: 40e6,
+  claude: 3.4e9, ssh: 9e3, gpg: 0, tauri: 2e3, desktop: 0.9e9, brave: 1.1e9, pictures: 4.1e9, documents: 3.8e9, music: 0.7e9, sites: 17.2e9, home: 40e6,
 };
 
 const own: Section = 'own:Work/Client videos';

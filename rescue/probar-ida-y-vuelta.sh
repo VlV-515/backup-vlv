@@ -94,8 +94,8 @@ revisa "$r" "el menú termina bien"
 revisa "$r" "restaura la carpeta propia y las secciones"
 grep -q "Películas.*se crearía" "$T/menu.txt" && r=si || r=no
 revisa "$r" "la simulación la anuncia"
-# Solo la carpeta propia: es la 11
-printf '%s\n' 2 1 1 11 1 2 "$T/d8" n s | R menu >/dev/null 2>&1 || true
+# Solo la carpeta propia: es la 12
+printf '%s\n' 2 1 1 12 1 2 "$T/d8" n s | R menu >/dev/null 2>&1 || true
 [ -f "$T/d8/Mi trabajo/Películas/ñ.txt" ] && [ ! -e "$T/d8/Documents" ] && r=si || r=no
 revisa "$r" "se puede elegir sola"
 exit "$FALLAS"

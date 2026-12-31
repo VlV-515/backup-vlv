@@ -15,6 +15,8 @@ export const messages = {
   'about.ssh': ['Your .ssh folder', 'Tu carpeta .ssh'],
   'section.gpg': ['GPG keys', 'Llaves GPG'],
   'about.gpg': ['Your .gnupg folder', 'Tu carpeta .gnupg'],
+  'section.tauri': ['Tauri keys', 'Llaves Tauri'],
+  'about.tauri': ['Your .tauri folder', 'Tu carpeta .tauri'],
   'section.desktop': ['Desktop', 'Escritorio'],
   'about.desktop': ['', ''],
   'section.brave': ['Brave', 'Brave'],

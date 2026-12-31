@@ -26,12 +26,12 @@ const UNPACKING: f64 = 0.97;
 /// Folders where the app unpacks, next to where things go.
 const STAGE: &str = ".backup-vlv-restore-";
 /// First the small ones. `claude` goes last: it is what more programs use.
-const ORDER: [Id; 10] =
-    [Id::Home, Id::Ssh, Id::Gpg, Id::Desktop, Id::Pictures, Id::Documents, Id::Music, Id::Sites, Id::Brave, Id::Claude];
+const ORDER: [Id; 11] =
+    [Id::Home, Id::Ssh, Id::Gpg, Id::Tauri, Id::Desktop, Id::Pictures, Id::Documents, Id::Music, Id::Sites, Id::Brave, Id::Claude];
 
 /// Own folders go before Brave.
 fn rank(id: Id) -> usize {
-    ORDER.iter().position(|one| *one == id).map_or(15, |position| position * 2)
+    ORDER.iter().position(|one| *one == id).map_or(17, |position| position * 2)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -600,7 +600,7 @@ fn put_section(
         }
         found = true;
         putting::free(&new);
-        if matches!(id, Id::Ssh | Id::Gpg) {
+        if matches!(id, Id::Ssh | Id::Gpg | Id::Tauri) {
             putting::protect(&new);
         }
         let at = plan.target.join(&path);
@@ -620,7 +620,7 @@ fn put_section(
         outcome.kept.extend(old.map(|path| plan.place.show(&path)));
         brewfile |= item == BREWFILE;
     }
-    if matches!(id, Id::Ssh | Id::Gpg) && plan.picks.is_some() {
+    if matches!(id, Id::Ssh | Id::Gpg | Id::Tauri) && plan.picks.is_some() {
         // The folder could be new.
         for (_, path) in items_of(id) {
             putting::close(&plan.target.join(path));

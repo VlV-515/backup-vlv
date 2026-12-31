@@ -11,6 +11,7 @@ pub enum Id {
     Claude,
     Ssh,
     Gpg,
+    Tauri,
     Desktop,
     Brave,
     Pictures,
@@ -22,10 +23,11 @@ pub enum Id {
     Own(&'static str),
 }
 
-const NAMES: [(Id, &str); 10] = [
+const NAMES: [(Id, &str); 11] = [
     (Id::Claude, "claude"),
     (Id::Ssh, "ssh"),
     (Id::Gpg, "gpg"),
+    (Id::Tauri, "tauri"),
     (Id::Desktop, "desktop"),
     (Id::Brave, "brave"),
     (Id::Pictures, "pictures"),
@@ -150,6 +152,7 @@ pub const SECTIONS: &[Section] = &[
     ),
     plain(Id::Ssh, "SSH", &[(".ssh", ".ssh")]),
     plain(Id::Gpg, "GPG", &[(".gnupg", ".gnupg")]),
+    plain(Id::Tauri, "Tauri", &[(".tauri", ".tauri")]),
     plain(Id::Desktop, "Desktop", &[("Desktop", "Desktop")]),
     Section {
         id: Id::Brave,

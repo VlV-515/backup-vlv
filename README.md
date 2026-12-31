@@ -51,6 +51,7 @@ Before a trip, before a big update, before giving your Mac away. Open Backup vlv
 | Desktop, Pictures, Documents, Music, Sites | The whole folder |
 | Claude | Settings and conversations of Claude and Claude Code |
 | SSH and GPG keys | `~/.ssh` and `~/.gnupg` |
+| Tauri keys | `~/.tauri` |
 | Brave | The whole profile, without its caches. Brave has to be closed |
 | Configuration | `.zshrc`, `.gitconfig`, `.config`, terminal history and other settings, and a list of what Homebrew installed |
 
@@ -69,7 +70,7 @@ Open **Restore**, choose what you want back and press the button. Before anythin
 - **Choose files** opens a section, so you can search and bring back a single file or folder.
 - **Another folder** leaves your home folder alone.
 - Each archive is unpacked and checked before it takes its place. If it is damaged, or you cancel, that section stays as it was. For a while it needs space for both copies.
-- SSH and GPG keys get back the permissions that they need.
+- SSH, GPG and Tauri keys get back the permissions that they need.
 
 ![Three sections of a backup chosen to be restored](docs/images/restore.jpg)
 
